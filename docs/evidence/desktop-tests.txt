@@ -1,0 +1,8 @@
+test_authentication (test_server.DesktopTest.test_authentication) ... ok
+test_cancel (test_server.DesktopTest.test_cancel) ... ok
+test_invalid_images (test_server.DesktopTest.test_invalid_images) ... ok
+test_job (test_server.DesktopTest.test_job) ... ok
+test_restore_completed_upload_for_queued_or_running_job (test_server.DesktopTest.test_restore_completed_upload_for_queued_or_running_job) ... ok
+test_resume_after_reconnect (test_server.DesktopTest.test_resume_after_reconnect) ... ok
+Ran 6 tests in 0.167s
+OK

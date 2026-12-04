@@ -36,18 +36,25 @@ src="$root/android/app/src/main"
 dep="$cache/net/okhttp-4.12.0.jar:$cache/net/okio-jvm-3.6.0.jar:$cache/net/exif.jar"
 fetch r8.jar https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.11.18/r8-8.11.18.jar fbe6f7d59d46d6296919f6cc4793536439921d357c9a6bbf45ea4acc3c8736a7
 cd "$work"
+mkdir -p assets/licenses
+cp "$src/assets/ThirdParty.txt" assets/
+cp "$cache/kotlinc/license/"{LICENSE,NOTICE,COPYRIGHT}.txt assets/licenses/
+cp "$cache/kotlinc/license/third_party/"{gwt_license,threetenbp_license,guava_license,boost_LICENSE}.txt assets/licenses/
+unzip -p "$cache/exif.aar" META-INF/androidx/exifinterface/exifinterface/LICENSE.txt > assets/licenses/androidx-exif.txt
+unzip -q "$cache/net/okhttp-4.12.0.jar" okhttp3/internal/publicsuffix/{NOTICE,publicsuffixes.gz}
 "$bt/aapt2" compile --dir "$src/res" -o resources.zip
-"$bt/aapt2" link -I "$sdk" --manifest "$src/AndroidManifest.xml" resources.zip -o base.apk
+"$bt/aapt2" link -I "$sdk" --manifest "$src/AndroidManifest.xml" -A assets resources.zip -o base.apk
 "$cache/kotlinc/bin/kotlinc" "$src/java" -jvm-target 1.8 -cp "$sdk:$dep" -d camera.jar
 java -cp "$cache/r8.jar" com.android.tools.r8.D8 --min-api 31 --lib "$sdk" --output dex.zip camera.jar "$cache/kotlinc/lib/kotlin-stdlib.jar" "$cache/net/"*.jar
 unzip -o dex.zip 'classes*.dex'
-zip -q -0 base.apk classes*.dex
+zip -q -0 base.apk classes*.dex okhttp3/internal/publicsuffix/*
 "$bt/zipalign" -f 4 base.apk aligned.apk
 key="$root/.private/device-build.jks"
 if [[ ! -f $key ]]; then
     (umask 077; keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias local -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=A55 Lens Local Build')
 fi
 apk="$root/builds/a55-lens.apk"
-"$bt/apksigner" sign --ks "$key" --ks-pass pass:android --out "$apk" aligned.apk
-"$bt/apksigner" verify --verbose "$apk"
+"$bt/apksigner" sign --ks "$key" --ks-pass pass:android --v4-signing-enabled false --out signed.apk aligned.apk
+"$bt/apksigner" verify --verbose signed.apk
+mv signed.apk "$apk"
 sha256sum "$apk"

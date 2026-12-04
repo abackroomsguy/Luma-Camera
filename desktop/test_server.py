@@ -122,6 +122,29 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(out.status_code,200)
         self.assertEqual(Image.open(io.BytesIO(out.content)).size,(900,700))
 
+    def test_restore_completed_upload_for_queued_or_running_job(self):
+        import asyncio
+        # Simulate the state just after a completed upload and before publication.
+        for status in ("queued","running"):
+            jid = "recovered-" + status
+            folder = self.store.files / jid
+            folder.mkdir()
+            frame = folder / "source-0.jpg"
+            frame.write_bytes(b"fixture")
+            options = {"mode":"OFF","crop":1.0,"model_name":"auto"}
+            manifest = json.dumps({"sizes":[7],"options":options})
+            with self.store.open() as db:
+                db.execute("INSERT INTO jobs VALUES (?,?,?, ?,0,'',?,?)",
+                           (jid,"local-test",jid,status,manifest,time.time()))
+        recovered = asyncio.Queue()
+        self.store.restore_queue(recovered)
+        self.assertEqual(recovered.qsize(),2)
+        while not recovered.empty():
+            jid, paths, opts = recovered.get_nowait()
+            self.assertEqual(paths[0].read_bytes(),b"fixture")
+            self.assertEqual(opts,options)
+            self.assertEqual(self.store.get(jid,"local-test")["status"],"queued")
+
     def test_invalid_images(self):
         self.assertEqual(self.client.post("/jobs",headers=self.headers,data={"crop":"nan"},
             files={"frames":("a.jpg",b"x","image/jpeg")}).status_code,422)

@@ -1,0 +1,12 @@
+A55 Lens uses the Kotlin standard library (JetBrains and Kotlin contributors),
+OkHttp and Okio (Square and contributors), and AndroidX ExifInterface
+(The Android Open Source Project). Their Apache License 2.0 text and the
+applicable third-party notices are included in assets/licenses.
+
+https://github.com/JetBrains/kotlin
+https://github.com/square/okhttp
+https://github.com/square/okio
+https://developer.android.com/jetpack/androidx/releases/exifinterface
+
+OkHttp's Public Suffix List data and original NOTICE are packaged together in
+okhttp3/internal/publicsuffix.
