@@ -1,0 +1,13 @@
+LaunchState: COLD
+TotalTime: 379
+LaunchState: HOT
+TotalTime: 162
+  22 mm equiv.  ·  1× · Ultrawide  observed after 19 ms
+  44 mm equiv.  ·  1.98× · Ultrawide  observed after 2 ms
+  45 mm equiv.  ·  2× · Main  observed after 1219 ms
+  44 mm equiv.  ·  1.98× · Ultrawide  observed after 668 ms
+  45 mm equiv.  ·  2× · Main  observed after 1275 ms
+  2241 mm equiv.  ·  100× · Main  observed after 4 ms
+  13 mm equiv.  ·  0.6× · Ultrawide  observed after 1 ms
+PASS hold, bounds, bidirectional switching, pinch+wheel, reversal, rapid gestures, min/max and idle.
+UI frames=354 overDeadline=2 (0.6%) callbacksDropped=0 p50=5.99 ms p95=10.56 ms peakSampledPss=155598 KiB

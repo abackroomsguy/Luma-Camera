@@ -1,15 +1,17 @@
-# A55 Lens
+# Luma Camera
 
-A native Kotlin still camera for the Galaxy A55, with an independently drawn Vivo-style camera interface and an optional paired desktop processor. The app opens the ultrawide from 0.6× to below 2× and the main camera from exactly 2× through 100×. At 1× and 1.99× it still uses the ultrawide. The physical A55 test identified these as Camera2 IDs 2 and 0 respectively.
+Luma Camera is a native Kotlin still and video camera with a Vivo-inspired viewfinder, a curved zoom wheel and an optional paired desktop processor. On the Galaxy A55 the ultrawide stays active from 0.6× to below 2× and the main camera takes over at 2× through 100×. Luma reads the available Camera2 streams, physical focal lengths and calibration from the device. [Acquisition and device profiles](docs/computational-acquisition.md)
+
+**Settings → Computational photography** controls the still pipeline. Smart is the default for new installations. Choose Instant for a single frame, Smart for adaptive local development, Maximum for a longer burst when the scene permits, or Desktop Ultra for local capture with optional asynchronous desktop processing. Development retains the original and saves a separate JPEG. [Processing, measurements and limitations](docs/computational-photography.md)
 
 ## Use the camera
 
-Install [the signed APK](builds/a55-lens.apk), open **A55 Lens** and grant camera access. With ADB connected, `adb install -r builds/a55-lens.apk` updates an existing installation signed by this checkout's local key. Photos are retained during an update.
+Install [the signed APK](builds/a55-lens.apk), open **Luma Camera** and grant camera access. On the authorized A55, `flock /tmp/a55-adb.lock adb -s RZCX90L84PH install -r builds/a55-lens.apk` updates an existing installation signed by this checkout's local key. Photos are retained during an update.
 
 - Tap a zoom value, pinch in the viewfinder, or open the circular dial to the right of the shutter. Drag the dial for continuous framing or tap a marked preset. The inset from 10× shows the wider scene. The focal-length readout describes equivalent framing. EXIF on a digital derivative records the actual lens and digital crop.
 - Tap to focus and meter. Drag vertically for exposure compensation. The main lens supports autofocus and the ultrawide has fixed focus. **Pro** exposes controls according to Camera2 capabilities. The A55 rear cameras advertise JPEG and burst support. RAW and manual sensor exposure are unavailable on this firmware.
 - Use the shutter or a volume key for a still. Select **Burst** or hold the shutter for three frames. The lower-left thumbnail opens recent photos. Swipe in the gallery to review them. With a desktop paired and an enhancement mode selected, **Enhance** reprocesses a local capture using its saved original frames.
-- Use **Settings → Enhancement → OFF** for conventional local photos. **NATURAL** uses conservative SwinIR restoration and burst fusion when enabled. **EXTREME** defaults to Real-ESRGAN and can invent detail. Each enhanced JPEG carries its mode, model, generative status, crop and frame counts. The phone retains the original frames in `DCIM/A55 Lens` and writes desktop results to `Pictures/A55 Lens/Enhanced`.
+- Use **Settings → Computational photography → Processing mode → Instant** for a conventional local still. **NATURAL** uses conservative SwinIR restoration and burst fusion when enabled. **EXTREME** defaults to Real-ESRGAN and can invent detail. Each enhanced JPEG carries its mode, model, generative status, crop and frame counts. The phone retains the original frames in `DCIM/A55 Lens` and writes desktop results to `Pictures/A55 Lens/Enhanced`.
 - **Settings → Camera diagnostics** shows public camera IDs and capabilities, the active lens, digital crop, measured exposure and preview metrics. The paired desktop queue resumes while the app process is running and on the next launch.
 
 Tap **AI** for the on-device finder. **Low** uses a spatial filter, **Medium** uses conservative FSRCNN-small restoration, and **High** increases the neural contribution and resolution where the device can sustain it. **Auto** starts at a configurable zoom. The strength slider affects the finder only. Tap and hold the finder to lock exposure and focus where supported, then hold again or tap to unlock. You can show live metrics through **Settings → Performance overlay**.
@@ -48,7 +50,7 @@ Pair while on the home network. In **Settings → Away address**, save your rout
 
 Use mobile data to test outside the LAN, since some routers cannot forward connections from their own Wi-Fi to the public address. If your ISP shares ports, choose an external TCP port within the assigned range and use that external port in the app. A service running behind carrier NAT without inbound forwarding needs another route, such as a private VPN or a relay.
 
-Enable **Desktop live preview** and set the local AI preview to Off to stream the finder over the chosen connection. Use **Enhancement** under Settings to queue new photos, or **Enhance** from the camera gallery to queue a saved capture. Offline jobs resume when the app is running and a route becomes reachable.
+Enable **Desktop live preview** and set the local AI preview to Off to stream the finder over the chosen connection. In **Computational photography → Desktop Ultra**, enable **Automatically send originals** to queue new Photo captures, or **Enhance** from the camera gallery to queue a saved capture. Offline jobs resume when the app is running and a route becomes reachable.
 
 ## Build and verification
 

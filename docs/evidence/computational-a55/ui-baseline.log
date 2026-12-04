@@ -1,0 +1,22 @@
+INSTANT Natural night=false zoom=1 original=4000x3000 result=4000x3000 observedOriginalMs=475 observedResultMs=475 peakSampledPssKiB=109609 thermal=0
+No computational photograph yet
+SMART Natural night=false zoom=1 original=4000x3000 result=1920x1440 observedOriginalMs=499 observedResultMs=4279 peakSampledPssKiB=207667 thermal=0
+Acquisition 3121 ms · ID 2 · 1.0×
+Smart · Natural · 65%
+YUV_420_888 1920×1440 · camera 2 · 3 JPEG / 3 YUV · measured sensor burst 0.91 fps · exposures ns/ISO 40000000/301, 20000000/213, 40000000/372 · acquisition + original storage 3116 ms
+YUV420 SDR · natural · registered temporal fusion · 3/3 frames · 1920x1440 → 1920x1440 · crop 1.667x · bracket true · motion/occlusion rejected 37.5% · hot outliers 0 · dark 27.6% · clipped 0.2% · gradient 3.4 · align 214.6 ms · render 772.2 ms · CPU · (0.00,0.00; r=1.00; gain=1.00), (0.25,0.00; r=0.79; gain=3.42), (-0.25,0.50; r=0.83; gain=0.66)
+Development and encoding 1069 ms · 1920×1440
+MAXIMUM Luma Signature night=true zoom=2 original=4080x3060 result=1920x1440 observedOriginalMs=483 observedResultMs=4008 peakSampledPssKiB=237728 thermal=0
+Acquisition 2444 ms · ID 0 · 2.0×
+Maximum · Luma Signature · 65%
+YUV_420_888 1920×1440 · camera 0 · 5 JPEG / 5 YUV · measured sensor burst 2.21 fps · exposures ns/ISO 30000000/400, 30000000/396, 30000000/389, 20000000/216, 20000000/216 · acquisition + original storage 2439 ms
+YUV420 SDR · signature · registered temporal fusion · 5/5 frames · 1920x1440 → 1920x1440 · crop 1.907x · bracket true · motion/occlusion rejected 19.6% · hot outliers 0 · dark 18.2% · clipped 0.6% · gradient 2.2 · align 264.4 ms · render 1123.0 ms · CPU · (0.00,0.00; r=1.00; gain=1.00), (-0.25,0.25; r=0.92; gain=1.00), (0.25,-0.25; r=0.92; gain=1.00), (0.25,0.25; r=0.88; gain=3.52), (-0.25,0.50; r=0.88; gain=3.49)
+Development and encoding 1472 ms · 1920×1440
+DESKTOP_ULTRA Neutral night=false zoom=3 original=4080x3060 result=1920x1440 observedOriginalMs=502 observedResultMs=4807 peakSampledPssKiB=283611 thermal=0
+Acquisition 3233 ms · ID 0 · 3.0×
+Desktop Ultra · Neutral · 65%
+YUV_420_888 1920×1440 · camera 0 · 5 JPEG / 5 YUV · measured sensor burst 1.56 fps · exposures ns/ISO 30000000/397, 30000000/397, 30000000/397, 20000000/216, 30000000/402 · acquisition + original storage 3224 ms
+YUV420 SDR · neutral · registered temporal fusion · 5/5 frames · 1920x1440 → 1920x1440 · crop 2.860x · bracket true · motion/occlusion rejected 9.6% · hot outliers 0 · dark 18.7% · clipped 0.5% · gradient 2.2 · align 263.4 ms · render 1151.4 ms · CPU · (0.00,0.00; r=1.00; gain=1.00), (0.25,-0.25; r=0.92; gain=1.01), (0.00,0.25; r=0.92; gain=0.99), (-0.25,0.50; r=0.88; gain=3.41), (-0.25,0.25; r=0.90; gain=0.72)
+Development and encoding 1487 ms · 1920×1440
+PASS ordinary shutters, local offline modes, separate outputs, retained source and gallery comparison
+

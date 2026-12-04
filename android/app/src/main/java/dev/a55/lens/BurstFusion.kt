@@ -204,6 +204,7 @@ internal object BurstFusion {
         val style=profile.lower()
         require(style in setOf("natural","signature","neutral","vivid","night"))
         val power=strength.coerceIn(0f,1f)
+        val field=if(style=="signature" && power>0f) SignatureField(ref,power) else null
         val tone=FloatArray(8193) { i ->
             val lum=i/4096f
             val lift=when(style) {
@@ -330,8 +331,12 @@ internal object BurstFusion {
                     red+=baseWeight*r0;green+=baseWeight*g0;blue+=baseWeight*b0;total+=baseWeight
                 }
                 red/=total;green/=total;blue/=total
+                if(field!=null) {
+                    red*=field.redGain
+                    blue*=field.blueGain
+                }
                 val lum=.2126f*red+.7152f*green+.0722f*blue
-                val factor=tone[(lum*4096).toInt().coerceIn(0,tone.lastIndex)]
+                val factor=tone[(lum*4096).toInt().coerceIn(0,tone.lastIndex)]*(field?.exposure(x,y,baseY/255f) ?: 1f)
                 val likelySkin=baseV in 136f..173f && baseU in 82f..126f
                 val sat=1f+saturation*(if(likelySkin) .25f else 1f)
                 val peak=max(red,max(green,blue))*factor
@@ -351,6 +356,6 @@ internal object BurstFusion {
             "YUV420 SDR · %s · %s · %d/%d frames · %dx%d → %dx%d · crop %.3fx · bracket %s · motion/occlusion rejected %.1f%% · hot outliers %d · dark %.1f%% · clipped %.1f%% · gradient %.1f · align %.1f ms · render %.1f ms · CPU · %s",
             style,model,inputs.size,frames.size,w,h,ow,oh,digitalCrop,bracket,100.0*rejectedPixels/max(1L,considered),correctedHot,
             100f*scene.shadows,100f*scene.clipped,scene.texture,alignmentMs,totalMs-alignmentMs,offsets)
-        return DevelopedBurst(ow,oh,image,diagnostics)
+        return DevelopedBurst(ow,oh,image,if(field==null) diagnostics else "$diagnostics\n${field.description}")
     }
 }

@@ -8,7 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 sourceDir="$repo/android/app/src/main/java/dev/a55/lens"
-"$cache/kotlinc/bin/kotlinc" "$sourceDir"/{ComputationalFrame,BurstAlignment,BurstFusion}.kt \
+"$cache/kotlinc/bin/kotlinc" "$sourceDir"/{ComputationalFrame,BurstAlignment,BurstFusion,SignatureField}.kt \
     "$repo/tests/fusion/FusionBench.kt" -d bench.jar
 case ${1:-host} in
     host)

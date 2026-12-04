@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import fcntl
 from pathlib import Path
 import socket
+import os
 import sqlite3
 import subprocess
 import sys
@@ -53,7 +54,7 @@ with ExitStack() as stack:
         stack.callback(device,serial,"reverse","--remove",f"tcp:{phone_port}")
         code=store.pair_code()
         device(serial,"shell","am","start","-S","-W","-n","dev.luma.developmentprobe/.Develop",
-               "--es","host",f"127.0.0.1:{phone_port}","--es","pin",pin,"--es","code",code)
+               "--es","host",f"127.0.0.1:{phone_port}","--es","pin",pin,"--es","code",code,"--ez","raw",str(os.environ.get("TEST_DNG")=="1").lower())
         pids[serial]=device(serial,"shell","pidof","dev.luma.developmentprobe")
         for _ in range(80):
             with store.open() as db:

@@ -53,11 +53,12 @@ internal class Panels(private val a:CameraActivity) {
     }
     fun settings(){page("Camera settings"){body->
         section(body,"Capture")
+        row(body,"Computational photography",a.recipe().mode.title){photoSettings()}
         row(body,"Enhancement",prefs.getString("enhance","OFF")!!){enhancement()}
         row(body,"Multi-frame enhancement",onOff(prefs.getBoolean("fusion",true))){toggle("fusion",true);settings()}
         val raw=a.engine.hasRaw()
         row(body,"RAW + JPEG",if(raw)onOff(prefs.getBoolean("raw",false)) else "Unavailable on this lens"){
-            if(raw){toggle("raw",false);settings()}else Toast.makeText(a,"Camera2 does not advertise RAW_SENSOR on this lens",Toast.LENGTH_SHORT).show()
+            if(raw){toggle("raw",false);a.configureAcquisition();settings()}else Toast.makeText(a,"Camera2 does not advertise RAW_SENSOR on this lens",Toast.LENGTH_SHORT).show()
         }
         section(body,"Viewfinder")
         row(body,"On-device AI preview",prefs.getString("localPreview","OFF")!!){localPreview(::settings)}
@@ -83,6 +84,62 @@ internal class Panels(private val a:CameraActivity) {
     private fun choice(title:String,names:List<String>,selected:Int,back:(()->Unit)?,action:(Int)->Unit){
         page(title,back){body->names.forEachIndexed{i,name->row(body,name,if(i==selected)"●" else "",{action(i)})}}
     }
+    private fun photoSettings() {
+        page("Computational photography",::settings){body->
+            val recipe=a.recipe()
+            row(body,"Processing mode",recipe.mode.title) {
+                val modes=PhotoMode.entries
+                choice("Processing mode",modes.map { it.title },modes.indexOf(recipe.mode),::photoSettings){ i ->
+                    prefs.edit().putString("photoMode",modes[i].name).apply()
+                    a.configureAcquisition()
+                    photoSettings()
+                }
+            }
+            paragraph(body,when(recipe.mode) {
+                PhotoMode.INSTANT -> "One full-resolution capture. Use Instant for fast action."
+                PhotoMode.SMART -> "Adapts the burst to movement, available light and camera support."
+                PhotoMode.MAXIMUM -> "Allows a longer burst when the camera and subject are steady."
+                PhotoMode.DESKTOP_ULTRA -> "Keeps a local photograph. Enable desktop development to send originals to your paired computer."
+            })
+            if(recipe.mode!=PhotoMode.INSTANT) {
+                val profiles=listOf("Neutral","Natural","Luma Signature","Vivid")
+                row(body,"Local rendering",recipe.profile){
+                    choice("Local rendering",profiles,profiles.indexOf(recipe.profile),::photoSettings){i->
+                        prefs.edit().putString("photoProfile",profiles[i]).apply();photoSettings()
+                    }
+                }
+                val level=row(body,"Rendering strength","${(100*recipe.strength).roundToInt()}%")
+                body.addView(SeekBar(a).apply {
+                    max=100;progress=(100*recipe.strength).roundToInt();contentDescription="Local rendering strength"
+                    progressTintList=android.content.res.ColorStateList.valueOf(GOLD)
+                    setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean){level.text="$n%"}
+                        override fun onStartTrackingTouch(bar:SeekBar){}
+                        override fun onStopTrackingTouch(bar:SeekBar){prefs.edit().putInt("photoStrength",bar.progress).apply()}
+                    })
+                },-1,d(42))
+                row(body,"Adaptive HDR",onOff(recipe.hdr)){toggle("photoHdr",true);photoSettings()}
+                row(body,"Handheld night capture",onOff(recipe.night)){toggle("photoNight",false);photoSettings()}
+                if(recipe.mode!=PhotoMode.SMART) row(body,"Experimental multi-frame resolution",onOff(recipe.reconstruction)){
+                    toggle("photoReconstruct",false);photoSettings()
+                }
+            }
+            if(recipe.mode==PhotoMode.DESKTOP_ULTRA) {
+                row(body,"Automatically send originals",onOff(prefs.getBoolean("autoDevelop",false))){
+                    val enable=!prefs.getBoolean("autoDevelop",false)
+                    val edit=prefs.edit().putBoolean("autoDevelop",enable)
+                    if(enable && prefs.getString("enhance","OFF")=="OFF") edit.putString("enhance","SIGNATURE")
+                    edit.apply();photoSettings()
+                }
+                row(body,"Desktop development",prefs.getString("enhance","OFF") ?: "OFF"){enhancement()}
+                if(a.engine.hasRaw()) row(body,"Send DNG when RAW is enabled",onOff(prefs.getBoolean("sendDng",false))){
+                    toggle("sendDng",false);photoSettings()
+                }
+            }
+            if(a.computationActive) row(body,"Cancel current development"){a.cancelDevelopment();a.dismissPanel()}
+        }
+    }
+
     fun videoSettings(back:(()->Unit)?=null): LinearLayout = page("Video settings",back) { body ->
         val options = a.videoOptions()
         val editing = !a.videoBusy
@@ -270,6 +327,9 @@ internal class Panels(private val a:CameraActivity) {
     }
     private fun diagnostics(){
         page("Camera diagnostics",::settings){body->
+            section(body,"Last photograph")
+            paragraph(body,a.lastDevelopment)
+            section(body,"Viewfinder and hardware")
             paragraph(body,a.performance());val copy=a.engine.diagnostics()
             body.addView(a.label(copy,12).apply{gravity=Gravity.START;typeface=android.graphics.Typeface.MONOSPACE;setTextIsSelectable(true);setPadding(d(6),0,d(6),0)},-1,-2)
         }
@@ -353,6 +413,20 @@ internal class Panels(private val a:CameraActivity) {
         val name=a.label("",14).apply{setShadowLayer(3f,1f,1f,Color.BLACK)}
         frame.addView(name,FrameLayout.LayoutParams(-1,d(48),Gravity.BOTTOM))
         var ix=0
+        var derivativeThumb:android.graphics.Bitmap?=null
+        var sourceThumb:android.graphics.Bitmap?=null
+        val compare=a.label("Hold for original",13).apply {
+            background=a.shape(0xbf202023.toInt(),18);visibility=View.GONE
+            setOnTouchListener { _,event->
+                when(event.actionMasked) {
+                    MotionEvent.ACTION_DOWN->sourceThumb?.let {image.setImageBitmap(it);text="Original"}
+                    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{image.setImageBitmap(derivativeThumb);text="Hold for original"}
+                }
+                true
+            }
+        }
+        frame.addView(compare,FrameLayout.LayoutParams(d(140),d(38),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            .apply { bottomMargin=d(50) })
         var currentFile=""
         var currentMime="image/jpeg"
         val enhance=a.label("Enhance",14,GOLD).apply {
@@ -387,14 +461,20 @@ internal class Panels(private val a:CameraActivity) {
             enhance.visibility=View.GONE
             galleryButton.visibility=View.GONE
             play.visibility=View.GONE
+            compare.visibility=View.GONE
+            compare.text="Hold for original"
             val requested=ix;val uri=history[ix]
+            val original=prefs.getString("compare:$uri",null)?.let { Uri.parse(it) }
             name.text="${ix+1} / ${history.size}"
             Thread{
                 val mime = runCatching { a.contentResolver.getType(uri) }.getOrNull() ?: "image/jpeg"
                 val bmp=runCatching{a.contentResolver.loadThumbnail(uri,Size(1440,1440),null)}.getOrNull()
+                val source=original?.let { runCatching { a.contentResolver.loadThumbnail(it,Size(1440,1440),null) }.getOrNull() }
                 val filename=runCatching{a.contentResolver.query(uri,arrayOf("_display_name"),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else ""}}.getOrNull().orEmpty()
                 a.runOnUiThread{
                     if(a.modal===frame && requested==ix){image.alpha=.3f;image.setImageBitmap(bmp);image.animate().alpha(1f).setDuration(160).start()
+                        derivativeThumb=bmp;sourceThumb=source
+                        compare.visibility=if(bmp!=null && source!=null) View.VISIBLE else View.GONE
                         currentFile=filename
                         currentMime=mime
                         val video = mime.startsWith("video/")
@@ -402,7 +482,7 @@ internal class Panels(private val a:CameraActivity) {
                         galleryButton.visibility=if(bmp!=null && galleryIntent(uri).resolveActivity(a.packageManager)!=null)
                             View.VISIBLE else View.GONE
                         enhance.visibility=if(!video && filename.startsWith("Lens-") && bmp!=null)View.VISIBLE else View.GONE
-                        val kind=when{video->"Video";filename.contains("EXTREME")->"Extreme · AI restored";filename.contains("NATURAL")->"Natural · enhanced";else->"Capture"}
+                        val kind=when{video->"Video";filename.endsWith("-developed.jpg")->"Developed";filename.contains("EXTREME")->"Extreme · AI restored";filename.contains("NATURAL")->"Natural · enhanced";else->"Capture"}
                         name.text=if(bmp==null)"Image unavailable" else "$kind     ${ix+1} / ${history.size}"}
                 }
             }.start()

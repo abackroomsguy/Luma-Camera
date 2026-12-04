@@ -282,7 +282,7 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
                 val sizes = uris.map(::length)
                 val spec = JSONObject().put("request_id",id).put("mode",job.getString("mode"))
                     .put("model",job.getString("model")).put("crop",job.getDouble("crop")).put("sizes",JSONArray(sizes))
-                if (job.getString("mode")=="SIGNATURE") {
+                if (job.getString("mode") in listOf("SIGNATURE","RAW")) {
                     spec.put("style",job.optString("style","signature")).put("strength",job.optInt("strength",65))
                 }
                 val body = spec.toString().toRequestBody("application/json".toMediaType())

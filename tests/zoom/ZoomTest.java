@@ -33,7 +33,8 @@ public class ZoomTest extends Instrumentation {
     private final StringBuilder measurements = new StringBuilder();
     private boolean pixel;
     private final ArrayList<Long> frameTimes=new ArrayList<>();
-    private int misses, lost, peakPss;
+    private int misses, lost;
+    private long peakPss;
     private long nextSample;
     private HandlerThread sampler;
     private final Window.OnFrameMetricsAvailableListener metrics=(window, frame, dropped) -> {

@@ -130,7 +130,45 @@ class CameraActivity : Activity() {
 
     private var running = false
     private var ready = false
-    private var captureTime = 0L
+    private val development by lazy { PhotoDevelopment(applicationContext) }
+    private var computationPending=false
+    private var cancelRequested=false
+    internal val computationActive get()=computationPending || development.busy
+    internal var lastDevelopment="No computational photograph yet"
+        private set
+    private var gyroMotion=-1f
+    private var gyroAt=0L
+    private val gyroListener=object:android.hardware.SensorEventListener {
+        override fun onAccuracyChanged(sensor:android.hardware.Sensor?, accuracy:Int) {}
+        override fun onSensorChanged(e:android.hardware.SensorEvent) {
+            val speed=hypot(hypot(e.values[0],e.values[1]),e.values[2])
+            val level=(speed/.7f).coerceIn(0f,1f)
+            val dt=(e.timestamp-gyroAt).coerceAtLeast(0L)*1e-9f
+            gyroMotion=if(gyroAt==0L) level else max(level,gyroMotion*exp(-dt/.45f))
+            gyroAt=e.timestamp
+        }
+    }
+
+    internal fun recipe():PhotoRecipe {
+        val default=if(prefs.getBoolean("autoDevelop",false)) "DESKTOP_ULTRA" else "SMART"
+        val processing=PhotoMode.entries.firstOrNull { it.name==prefs.getString("photoMode",default) } ?: PhotoMode.SMART
+        return PhotoRecipe(processing,prefs.getString("photoProfile","Natural") ?: "Natural",
+            prefs.getInt("photoStrength",65).coerceIn(0,100)/100f,prefs.getBoolean("photoHdr",true),
+            prefs.getBoolean("photoNight",false),processing in listOf(PhotoMode.MAXIMUM,PhotoMode.DESKTOP_ULTRA) && prefs.getBoolean("photoReconstruct",false))
+    }
+
+    internal fun configureAcquisition() {
+        val enabled=mode=="Photo" && recipe().mode!=PhotoMode.INSTANT && !(prefs.getBoolean("raw",false) && engine.hasRaw())
+        engine.setComputationalEnabled(enabled)
+    }
+
+    internal fun cancelDevelopment() {
+        if(!computationActive) return
+        cancelRequested=true
+        development.cancel()
+        if (computationPending) engine.cancelComputationalCapture()
+        tell("Cancelling development")
+    }
     private var showWheel = false
     private var lensStatus = ""
     internal var zoom = 1f
@@ -309,9 +347,11 @@ class CameraActivity : Activity() {
         readout=label("",11).apply { setShadowLayer(dp(2).toFloat(),0f,1f,Color.BLACK) }
         root.addView(readout)
         message=label("",12).apply {setPadding(dp(10),0,dp(10),0);background=shape(0xbe151515.toInt(),15);visibility=View.GONE;maxLines=2}
+        message.setOnClickListener { if(computationActive) cancelDevelopment() }
+        message.isClickable=false
         root.addView(message)
         engine=CameraEngine(this,texture,::cameraStatus,{ remember(it.photo) })
-        desktop=Desktop(this,{ tell(it) },::remember)
+        desktop=Desktop(this,{ tell(it) },{ remember(it) })
         panels=Panels(this)
         toolbar=LinearLayout(this).apply { gravity=Gravity.CENTER }
         root.addView(toolbar)
@@ -514,6 +554,7 @@ class CameraActivity : Activity() {
     }
     internal fun updateControls(){
         applyPreviewSettings()
+        configureAcquisition()
         carousel.removeAllViews()
         for((i,m) in modes.withIndex()){
             val item=label(m,15,if(m==mode) GOLD else 0xffd0d0d0.toInt())
@@ -618,6 +659,7 @@ class CameraActivity : Activity() {
     internal fun setComp(value:Int){ev=value;engine.setExposure(value);refreshZoom();tell("EV  ${"%.1f".format(value*engine.exposureStep())}")}
     internal fun tell(value:String){
         if(!::message.isInitialized || isDestroyed)return
+        message.isClickable=computationActive
         message.text=value;message.visibility=View.VISIBLE
         ui.removeCallbacks(hideMessage);ui.postDelayed(hideMessage,3200)
     }
@@ -656,29 +698,70 @@ class CameraActivity : Activity() {
     }
     private fun capture(forceBurst:Boolean){
         if(!ready){tell("Waiting for camera");return}
-        val auto=prefs.getBoolean("autoDevelop",false)
-        val shotMode=if (auto) prefs.getString("enhance","OFF") ?: "OFF" else "OFF"
-        val shotModel=if (shotMode=="SIGNATURE") "auto" else prefs.getString("model","auto") ?: "auto"
+        val recipe=recipe()
+        val explicitBurst=forceBurst || mode=="Burst"
+        val local=mode=="Photo" && !explicitBurst && recipe.mode!=PhotoMode.INSTANT && !development.busy && !computationPending
+        val auto=prefs.getBoolean("autoDevelop",false) && (mode!="Photo" || recipe.mode==PhotoMode.DESKTOP_ULTRA)
+        val shotMode=if(auto) prefs.getString("enhance","SIGNATURE") ?: "SIGNATURE" else "OFF"
+        val shotModel=if(shotMode=="SIGNATURE") "auto" else prefs.getString("model","auto") ?: "auto"
         val style=prefs.getString("developStyle","signature") ?: "signature"
         val strength=prefs.getInt("developStrength",65)
-        captureTime=SystemClock.elapsedRealtime()
-        val wantBurst=forceBurst || mode=="Burst" || (desktop.paired && shotMode!="OFF" && prefs.getBoolean("fusion",true))
-        val raw=prefs.getBoolean("raw",false) && engine.hasRaw() && !wantBurst
+        val raw=prefs.getBoolean("raw",false) && engine.hasRaw() && !explicitBurst
+        val rawDesktop=raw && auto && prefs.getBoolean("sendDng",false)
+        val shake=if(gyroAt>0L && SystemClock.elapsedRealtimeNanos()-gyroAt<500_000_000L) gyroMotion else -1f
+        val plan=if(local && !raw) ComputationalOptions(recipe.mode.name,recipe.hdr,recipe.night,shake) else null
+        if (computationPending) { tell("Acquiring burst · tap to cancel");return }
+        if(local) { computationPending=true;cancelRequested=false }
         shutter.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         shutter.animate().scaleX(.88f).scaleY(.88f).setDuration(65).withEndAction{shutter.animate().scaleX(1f).scaleY(1f).setDuration(110).start()}.start()
-        val started=captureTime
-        engine.capture(if(wantBurst)3 else 1,raw,prefs.getBoolean("captureSidecars",false)) { bundle ->
-            val ms=SystemClock.elapsedRealtime()-started
-            android.util.Log.i("A55Lens","Saved zoom=${bundle.zoom} id=${bundle.cameraId} crop=${bundle.crop} frames=${bundle.originals.size} elapsedMs=$ms")
+        val started=SystemClock.elapsedRealtime()
+        val count=if(explicitBurst || (auto && shotMode!="OFF" && !raw && prefs.getBoolean("fusion",true))) 3 else 1
+        engine.capture(count,raw,prefs.getBoolean("captureSidecars",false),plan=plan,onReferenceSaved={ uri ->
+            if(!isDestroyed) { remember(uri);if(plan!=null) tell("Original saved · acquiring burst · tap to cancel") }
+        },developRaw=local && raw,onCaptureRejected={ failure ->
+            if(local) computationPending=false
+            if(!isDestroyed) { lastDevelopment=failure.message;tell(failure.message) }
+        }) { bundle ->
+            val acquisitionMs=SystemClock.elapsedRealtime()-started
+            android.util.Log.i("A55Lens","Saved zoom=${bundle.zoom} id=${bundle.cameraId} crop=${bundle.crop} frames=${bundle.originals.size} elapsedMs=$acquisitionMs")
+            if(local) computationPending=false
             remember(bundle.photo)
-            if(shotMode!="OFF" && prefs.getBoolean("autoDevelop",false))
-                desktop.enqueue(bundle.originals,bundle.crop,shotMode,shotModel,style,strength,bundle.captureId)
-            else tell(if(bundle.originals.size>1)"Burst saved · ${bundle.originals.size} frames" else "Photo saved")
+            val cancelled=bundle.captureCancelled || (local && cancelRequested)
+            if(!cancelled && auto && shotMode!="OFF" && prefs.getBoolean("autoDevelop",false)) {
+                val dng=bundle.rawOriginal
+                if(rawDesktop && dng!=null)
+                    desktop.enqueue(listOf(dng),bundle.crop,"RAW","auto",recipe.profile.lowercase(java.util.Locale.ROOT).replace("luma ",""),
+                        (recipe.strength*100).roundToInt(),bundle.captureId)
+                else desktop.enqueue(bundle.originals,bundle.crop,shotMode,shotModel,style,strength,bundle.captureId)
+            }
+            val acquisition="Acquisition $acquisitionMs ms · ID ${bundle.cameraId} · ${bundle.zoom}×"
+            lastDevelopment="$acquisition\n${bundle.captureDiagnostics}"
+            if(local && !cancelled && development.start(bundle,recipe){ uri,report ->
+                lastDevelopment="$acquisition\n$report"
+                if(uri!=null) {
+                    remember(uri,compare=bundle.photo)
+                    tell(if(bundle.rawMosaic!=null) "RAW development saved" else "${recipe.profile} photograph saved")
+                } else tell(report)
+            }) tell("Original saved · developing · tap to cancel")
+            else tell(when {
+                cancelled -> "Development cancelled · original retained"
+                raw && bundle.rawOriginal!=null -> "DNG and original JPEG saved"
+                plan!=null && bundle.computationalFrames.isEmpty() -> "Original saved · single-frame fallback"
+                bundle.originals.size>1 -> "Burst saved · ${bundle.originals.size} frames"
+                else -> "Photo saved"
+            })
         }
     }
-    private fun remember(uri:Uri){
-        history.remove(uri);history.add(0,uri);while(history.size>60)history.removeAt(history.lastIndex)
-        prefs.edit().putString("history",history.joinToString("\n")).apply();latest=uri;thumbnail(uri)
+    private fun remember(uri:Uri,compare:Uri?=null){
+        val edit=prefs.edit()
+        if(compare!=null) edit.putString("compare:$uri",compare.toString())
+        history.remove(uri)
+        val index=if(compare==null) 0 else history.indexOf(compare).let { if(it<0) history.size else it }
+        history.add(index,uri)
+        while(history.size>60) edit.remove("compare:${history.removeAt(history.lastIndex)}")
+        edit.putString("history",history.joinToString("\n")).apply()
+        latest=history.firstOrNull()
+        if(latest==uri) thumbnail(uri)
     }
     private fun thumbnail(uri:Uri){
         Thread {
@@ -698,7 +781,7 @@ class CameraActivity : Activity() {
             if(modal==null && zoom>=NAVIGATION_ZOOM && now-navTime>=230){
                 val overview = engine.navigationFrame()
                 if (overview !== navFrame) { navFrame=overview;nav.setImageBitmap(overview) }
-                val scale=engine.digitalCrop()
+                val scale=engine.navigationCrop()
                 if (overview != null) {
                     val fit = min(nav.width.toFloat()/overview.width,nav.height.toFloat()/overview.height)
                     val w=max(dp(3),(overview.width*fit/scale).roundToInt())
@@ -759,6 +842,9 @@ class CameraActivity : Activity() {
         updateVideoSettings()
         thermalListener.onThermalStatusChanged(power.currentThermalStatus)
         power.addThermalStatusListener(mainExecutor,thermalListener)
+        sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE)?.let {
+            sensorManager.registerListener(gyroListener,it,android.hardware.SensorManager.SENSOR_DELAY_UI)
+        }
         if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)engine.start()
         else requestPermissions(arrayOf(Manifest.permission.CAMERA),7)
     }
@@ -786,9 +872,11 @@ class CameraActivity : Activity() {
         showLensFeedback=false
         scanning = false
         sensorManager.unregisterListener(gravityListener)
+        sensorManager.unregisterListener(gyroListener);gyroAt=0L;gyroMotion=-1f
+        computationPending=false
         power.removeThermalStatusListener(thermalListener)
         running=false;ready=false;countdown=false;ui.removeCallbacks(timerCapture);ui.removeCallbacks(tick)
         desktop.stopLive();liveImage.visibility=View.GONE;liveTag.visibility=View.GONE;engine.stop();super.onPause()
     }
-    override fun onDestroy(){ui.removeCallbacksAndMessages(null);qrWorker.shutdown();engine.release();desktop.close();super.onDestroy()}
+    override fun onDestroy(){ui.removeCallbacksAndMessages(null);qrWorker.shutdown();development.close();engine.release();desktop.close();super.onDestroy()}
 }
