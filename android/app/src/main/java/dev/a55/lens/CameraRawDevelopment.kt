@@ -162,13 +162,128 @@ internal object CameraRawDevelopment {
         val corrected get()=patched.size
     }
 
+    private enum class Profile(val title:String) {
+        NEUTRAL("Neutral"), NATURAL("Natural"), SIGNATURE("Luma Signature"), VIVID("Vivid");
+
+        companion object {
+            fun parse(name:String):Profile = entries.firstOrNull { it.title.equals(name.trim(),true) ||
+                it.name.equals(name.trim(),true) } ?: throw IllegalArgumentException("Unsupported RAW profile $name")
+        }
+    }
+
+    /** Measure calibrated linear sRGB over Bayer quads within the actual crop. */
+    private class RawGrade(raw:RawMosaic, rows:Rows, left:Int, top:Int, w:Int, h:Int,
+                           private val style:Profile, private val strength:Float, cancelled:()->Boolean) {
+        private val tone=FloatArray(1025)
+        private val saturation:Float
+        val description:String
+        init {
+            val hist=IntArray(256)
+            val channels=FloatArray(4)
+            val cc=raw.sensorToSrgb
+            val stepX=max(2,(w/70)/2*2)
+            val stepY=max(2,(h/50)/2*2)
+            var count=0
+            for(y in top until top+h-1 step stepY) {
+                if(cancelled()) throw CancellationException("RAW development cancelled")
+                val a=rows.load(y)
+                val b=rows.load(y+1)
+                for(x in left until left+w-1 step stepX) {
+                    val site=(y and 1)*2+(x and 1)
+                    channels[raw.channels[site]]=a[x]
+                    channels[raw.channels[site xor 1]]=a[x+1]
+                    channels[raw.channels[site xor 2]]=b[x]
+                    channels[raw.channels[site xor 3]]=b[x+1]
+                    val r=channels[0]
+                    val g=(channels[1]+channels[2])*.5f
+                    val blue=channels[3]
+                    val lum=.2126f*(cc[0]*r+cc[1]*g+cc[2]*blue)+.7152f*(cc[3]*r+cc[4]*g+cc[5]*blue)+
+                        .0722f*(cc[6]*r+cc[7]*g+cc[8]*blue)
+                    hist[(lum*255+.5f).toInt().coerceIn(0,255)]++
+                    count++
+                }
+            }
+            fun percentile(fraction:Float):Float {
+                val rank=max(1,(count*fraction).roundToInt())
+                var n=0
+                for(i in hist.indices) {
+                    n+=hist[i]
+                    if(n>=rank)return i/255f
+                }
+                return 1f
+            }
+            val dark=percentile(.05f)
+            val mid=percentile(.5f)
+            val bright=percentile(.95f)
+            val range=(bright-dark).coerceIn(0f,1f)
+            val contrast=when(style) {
+                Profile.NATURAL -> .045f
+                Profile.VIVID -> .235f
+                Profile.SIGNATURE -> .09f+.10f*(1f-range)
+                else -> 0f
+            }
+            val lift=when(style){
+                Profile.SIGNATURE -> .07f + .24f*range*(1f-dark/.16f).coerceIn(0f,1f)
+                Profile.NATURAL -> .09f
+                else -> .025f
+            }*(.30f+mid*6f).coerceIn(.30f,1f)
+            val highlight=when(style){
+                Profile.SIGNATURE -> .025f+.065f*bright
+                Profile.NATURAL -> .02f
+                else -> 0f
+            }
+            for(i in tone.indices) {
+                val l=i/(tone.size-1f)
+                val shadows=(1f-l/.27f).coerceIn(0f,1f)
+                val highs=((l-.58f)/.42f).coerceIn(0f,1f)
+                tone[i]=1f+strength*(lift*shadows*shadows+contrast*(l-.20f)*(1-l)-highlight*highs*highs)
+            }
+            saturation=strength*when(style) {
+                Profile.SIGNATURE -> .06f+.05f*(1f-range)
+                Profile.VIVID -> .22f
+                Profile.NATURAL -> .012f
+                else -> 0f
+            }
+            description=String.format(Locale.US,"linear scene P05/50/95 %.3f/%.3f/%.3f",dark,mid,bright)
+        }
+
+        /** Write one float-domain edit; the caller applies the SDR shoulder and sRGB encoding once. */
+        fun apply(r:Float,g:Float,b:Float,out:FloatArray) {
+            val lum=.2126f*r+.7152f*g+.0722f*b
+            val pos=lum.coerceIn(0f,1f)*(tone.size-1)
+            val i=pos.toInt().coerceAtMost(tone.lastIndex-1)
+            val multiplier=tone[i]+(tone[i+1]-tone[i])*(pos-i)
+            val high=max(r,max(g,b))
+            val low=min(r,min(g,b))
+            val chroma=((high-low)/max(.02f,high)).coerceIn(0f,1f)
+            val skin=if(r>g && g>b && g>.025f) {
+                val rg=(r-g)/max(.04f,lum)
+                val gb=(g-b)/max(.04f,lum)
+                (.72f*(1f-abs(rg-.30f)/.35f).coerceIn(0f,1f)*(1f-abs(gb-.20f)/.30f).coerceIn(0f,1f))
+            } else 0f
+            val extra=saturation*(1f-chroma*.75f)*(1f-skin)
+            // Bound added chroma before it can push the weakest channel past zero.
+            val safeExtra=if(lum>low) min(extra,low.coerceAtLeast(0f)/(lum-low)) else extra
+            out[0]=(r+safeExtra*(r-lum))*multiplier
+            out[1]=(g+safeExtra*(g-lum))*multiplier
+            out[2]=(b+safeExtra*(b-lum))*multiplier
+        }
+    }
+
     /** Demosaic in overlapping scanlines, retaining floating-point headroom through white balance and the CCM. */
     fun develop(raw:RawMosaic,digitalCrop:Float=1f,cancelled:()->Boolean={false}):RawDeveloped =
         render(raw,digitalCrop,cancelled,true)
 
-    internal fun render(raw:RawMosaic,digitalCrop:Float,cancelled:()->Boolean,edgeAware:Boolean):RawDeveloped {
+    /** [strength] runs from zero to one. The legacy overload keeps the neutral calibration. */
+    fun develop(raw:RawMosaic,digitalCrop:Float,profile:String,strength:Float,cancelled:()->Boolean={false}):RawDeveloped =
+        render(raw,digitalCrop,cancelled,true,profile,strength)
+
+    internal fun render(raw:RawMosaic,digitalCrop:Float,cancelled:()->Boolean,edgeAware:Boolean,
+                        profile:String="Neutral",strength:Float=0f):RawDeveloped {
         validate(raw)
         require(digitalCrop.isFinite() && digitalCrop>=1f)
+        require(strength.isFinite() && strength in 0f..1f) { "RAW profile strength must be between zero and one" }
+        val style=Profile.parse(profile)
         val begin=System.nanoTime()
         val rows=Rows(raw)
         val availW=raw.width-4
@@ -177,6 +292,8 @@ internal object CameraRawDevelopment {
         val ch=(availH/digitalCrop).roundToInt().coerceIn(2,availH)
         val left=2+(availW-cw)/2
         val top=2+(availH-ch)/2
+        val grade=if(style!=Profile.NEUTRAL && strength>0f) RawGrade(raw,rows,left,top,cw,ch,style,strength,cancelled) else null
+        val graded=FloatArray(3)
         // At high native resolution combine developed 2×2 tiles before sRGB encoding; never skip Bayer sites.
         val reduce=ceil(sqrt(cw.toDouble()*ch/OUTPUT_BUDGET)).toInt().coerceAtLeast(1)
         val ow=(cw+reduce-1)/reduce
@@ -272,9 +389,13 @@ internal object CameraRawDevelopment {
                 val ny=min(reduce,ch-group*reduce)
                 for(x in 0 until ow) {
                     val n=(ny*min(reduce,cw-x*reduce)).toFloat()
-                    val r=outR[x]/n
-                    val g=outG[x]/n
-                    val bValue=outB[x]/n
+                    var r=outR[x]/n
+                    var g=outG[x]/n
+                    var bValue=outB[x]/n
+                    if(grade!=null) {
+                        grade.apply(r,g,bValue,graded)
+                        r=graded[0];g=graded[1];bValue=graded[2]
+                    }
                     val peak=max(r,max(g,bValue))
                     // Compress only the highlight shoulder and preserve chromaticity.
                     val factor=if(peak>.83f) (.83f+.17f*(1-exp(-((peak-.83f)/.17f))))/peak else 1f
@@ -286,6 +407,7 @@ internal object CameraRawDevelopment {
         val detail=String.format(Locale.US,"RAW_SENSOR · cropped %dx%d Bayer → %dx%d · %s · mapped defects %d · shading %dx%d · calibrated noise %s · near-white WB samples %.2f%% · CPU %.1f ms",
             raw.width,raw.height,ow,oh,if(edgeAware) "edge-directed" else "bilinear",rows.corrected,raw.shadeWidth,
             raw.shadeHeight,noiseEnabled,100.0*nearClip/(cw.toLong()*ch),(System.nanoTime()-begin)/1e6)
-        return RawDeveloped(ow,oh,result,detail)
+        val profileDetail="${style.title} ${(strength*100).roundToInt()}% · ${grade?.description ?: "calibrated baseline"}"
+        return RawDeveloped(ow,oh,result,"$detail · $profileDetail")
     }
 }

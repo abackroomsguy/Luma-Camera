@@ -6,10 +6,18 @@ The renderer subtracts the black level in CFA-site order and normalizes to the s
 
 Rendering uses a small set of working rows, drops the two-pixel demosaic border and averages larger output tiles in linear light. The local limits are 16,777,216 input samples and approximately four million output pixels. Each crop uses its actual sample grid. A separately saved DNG retains the complete original mosaic. Maximum-resolution remosaicing modes, non-Bayer arrays and missing sensor calibration require a different developer. The initial local pipeline processes one RAW exposure per derivative.
 
+## Photographic profiles
+
+The camera passes its selected profile and strength to `CameraRawDevelopment.develop(raw, digitalCrop, profile, strength, cancelled)`. Strength is a finite fraction between 0 and 1. Supported names are Neutral, Natural, Vivid and Luma Signature. Existing callers without a recipe receive the original calibration.
+
+Neutral at any strength and the other profiles at 0% preserve the calibrated RGB output exactly. Natural uses restrained shadow and highlight adjustments. Vivid increases midtone contrast and boosts chroma most where the input color is muted. Luma Signature adapts its tonal curve to the fifth, median and 95th luminance percentiles measured from a sparse grid of calibrated Bayer quads within the crop. These percentiles appear in diagnostics. A continuous skin-color estimate limits chroma changes, and a channel-headroom check bounds added saturation. All three profiles operate on linear floating-point RGB after demosaicing and color conversion. The output passes through the SDR shoulder and sRGB encoding once.
+
 ## Calibration test
 
 The synthetic generator starts with a known continuous RGB chart containing flat fields, colored gradients and an oblique intensity edge. It applies the inverse white-balance gains, a spatial shading field, uneven site-specific black offsets and 12-bit quantization. It introduces a defect at a declared location. Tests compare all four Android Bayer arrangements against their corresponding known target at the output pixel centers, excluding the join between chart regions. Other checks cover channel order, color transforms, source-byte preservation, digital crop centering, cancellation, and refusal of a singular color transform.
 
 With the Android build JDK and cache configured, run `tests/raw-sensor/run.sh host` for the JVM and `tests/raw-sensor/run.sh RZCX90L84PH` for the same production math under Android Runtime. The phone test uses generated arrays and holds the shared A55 lock. [Measured A55 results](evidence/synthetic-raw-sensor-a55.txt)
+
+On the generated chart, mean absolute channel change from the calibrated reference at full strength was 0.600 code values for Natural, 1.264 for Luma Signature and 1.938 for Vivid on the eight-bit scale. Neutral was pixel-identical and the half-strength changes were smaller for all three graded profiles. These figures characterize the strength control on this chart. [Physical A55 profile regression](evidence/synthetic-raw-profiles-a55.txt)
 
 The A55 can exercise the CFA mathematics and CPU cost. A RAW-capable device is still needed for a real capture test of metadata matching, lens shading, native color and DNG/JPEG correspondence. Synthetic PSNR depends on the selected chart and excludes sensor noise in the demosaicer comparison.

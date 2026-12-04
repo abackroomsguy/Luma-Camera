@@ -49,6 +49,44 @@ private fun psnr(image:RawDeveloped):Double {
     return 10*log10(255.0*255.0/(error/count))
 }
 
+private fun meanDifference(a:IntArray,b:IntArray):Double {
+    var sum=0L
+    for(i in a.indices)for(shift in 0..16 step 8) sum+=abs(((a[i] ushr shift) and 255)-((b[i] ushr shift) and 255))
+    return sum/(a.size*3.0)
+}
+
+private fun profiles(raw:RawMosaic) {
+    val original=raw.samples.copyOf()
+    val base=CameraRawDevelopment.develop(raw).argb
+    val known=mutableSetOf<Int>()
+    for(style in listOf("Neutral","Natural","Vivid","Luma Signature")) {
+        val zero=CameraRawDevelopment.develop(raw,1f,style,0f)
+        check(zero.argb.contentEquals(base)) { "Zero-strength $style shifted calibrated colors" }
+        val half=CameraRawDevelopment.develop(raw,1f,style,.5f)
+        val full=CameraRawDevelopment.develop(raw,1f,style,1f)
+        check(full.diagnostics.contains("$style 100%"))
+        check(known.add(full.argb.contentHashCode())) { "Profile had identical output to another profile" }
+        val delta=meanDifference(base,full.argb)
+        val halfDelta=meanDifference(base,half.argb)
+        if(style=="Neutral") check(delta==0.0 && halfDelta==0.0)
+        else {
+            check(delta>.12 && halfDelta in delta*.35..delta*.65) { "Strength did not scale $style consistently" }
+            check(full.diagnostics.contains("linear scene P05/50/95"))
+            check(full.argb.all { (it and 255) in 1..254 && ((it ushr 8) and 255) in 1..254 && ((it ushr 16) and 255) in 1..254 })
+        }
+        println("Calibrated chart $style mean RGB change half=%.3f full=%.3f codes (8-bit)".format(halfDelta,delta))
+    }
+    check(original.contentEquals(raw.samples))
+    val repeatA=CameraRawDevelopment.develop(raw,1f,"Luma Signature",.83f)
+    val repeatB=CameraRawDevelopment.develop(raw,1f,"Signature",.83f)
+    check(repeatA.argb.contentEquals(repeatB.argb))
+    check(runCatching{CameraRawDevelopment.develop(raw,1f,"Surreal",1f)}.isFailure)
+    check(runCatching{CameraRawDevelopment.develop(raw,1f,"Natural",Float.NaN)}.isFailure)
+    check(runCatching{CameraRawDevelopment.develop(raw,1f,"Signature",1f){true}}.exceptionOrNull() is java.util.concurrent.CancellationException)
+    check(CameraRawDevelopment.develop(raw,raw.width.toFloat(),"Signature",1f).argb.size==4)
+    println("PASS calibrated Neutral, zero strength for all profiles, graded strength, determinism and source identity")
+}
+
 fun main() {
     Locale.setDefault(Locale.US)
     for((n,cfa) in cfas.withIndex()) {
@@ -75,6 +113,7 @@ fun main() {
     }
     // Known CCM with red and blue rows exchanged checks channel matrix order.
     val raw=fixture(cfas[0])
+    profiles(raw)
     val swap=raw.copy(sensorToSrgb=floatArrayOf(0f,0f,1f,0f,1f,0f,1f,0f,0f))
     val a=CameraRawDevelopment.develop(raw).argb
     val b=CameraRawDevelopment.develop(swap).argb
