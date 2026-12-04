@@ -1,0 +1,49 @@
+samsung SM-A556B · Android 17 (API 37)
+Camera2 public IDs: 0, 1, 2, 3
+Concurrent camera sets: {}
+Ultrawide: 2; main: 0. Threshold: 2.0×
+Lens facing 0 = front, 1 = back. Stabilization 0 = off, 1 = on. AF 0 = off, 1 = auto, 4 = continuous picture.
+
+ID 0 · facing 1 · hardware level 0
+Physical member IDs [] · capabilities [0, 6, 9, 19]
+Sensor 8.16x6.12 mm · focal [5.54] mm · active Rect(0, 0 - 4080, 3060)
+Pixel array 4080x3060 · max-resolution pixel array null
+JPEG 4080x3060, 4080x2296, 3056x3056, 3840x2160, 4080x1884, 2560x1440, 1920x1440, 2336x1080, 1920x1080, 1920x886, 1440x1080, 1088x1088, 1280x720, 960x720, 720x480, 640x480, 640x360, 352x288, 320x240, 256x144, 176x144 · selected 4080x3060 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [15, 20], [20, 20], [24, 24], [8, 30], [10, 30], [15, 30], [30, 30] · distortion modes null
+RAW unavailable · manual sensor false · ISO [50, 3200] · sensor exposure ns [26200, 100000000]
+AF modes [0, 1, 2, 3, 4] · minimum focus distance 10.0 dpt
+Optical stabilization [0, 1] · video stabilization [0]
+AE steps [-30, 20] × 1/10 EV · hardware digital zoom limit 8.0
+
+ID 1 · facing 0 · hardware level 0
+Physical member IDs [] · capabilities [0, 6, 9, 19]
+Sensor 5.2224x3.9168 mm · focal [3.72] mm · active Rect(0, 0 - 3264, 2448)
+Pixel array 3264x2448 · max-resolution pixel array null
+JPEG 3264x2448, 3264x1836, 2448x2448, 3264x1504, 2560x1440, 1920x1440, 2336x1080, 1920x1080, 1920x886, 1440x1080, 1088x1088, 1280x720, 960x720, 720x480, 640x480, 640x360, 352x288, 320x240, 256x144, 176x144 · selected 3264x2448 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [15, 20], [20, 20], [24, 24], [8, 30], [10, 30], [15, 30], [30, 30] · distortion modes null
+RAW unavailable · manual sensor false · ISO [40, 2500] · sensor exposure ns [100000, 100000000]
+AF modes [0] · minimum focus distance 0.0 dpt
+Optical stabilization [0] · video stabilization [0]
+AE steps [-30, 20] × 1/10 EV · hardware digital zoom limit 4.0
+
+ID 2 · facing 1 · hardware level 0
+Physical member IDs [] · capabilities [0, 6, 19]
+Sensor 4.48x3.36 mm · focal [1.74] mm · active Rect(0, 0 - 4000, 3000)
+Pixel array 4000x3000 · max-resolution pixel array null
+JPEG 4000x3000, 4000x2250, 2992x2992, 3840x2160, 4000x1844, 2560x1440, 1920x1440, 2336x1080, 1920x1080, 1920x886, 1440x1080, 1088x1088, 1280x720, 960x720, 720x480, 640x480, 640x360, 352x288, 320x240, 256x144, 176x144 · selected 4000x3000 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [15, 20], [20, 20], [24, 24], [8, 30], [10, 30], [15, 30], [30, 30] · distortion modes null
+RAW unavailable · manual sensor false · ISO [40, 2500] · sensor exposure ns [10670, 100000000]
+AF modes [0] · minimum focus distance 0.0 dpt
+Optical stabilization [0] · video stabilization [0]
+AE steps [-30, 20] × 1/10 EV · hardware digital zoom limit 8.0
+
+ID 3 · facing 0 · hardware level 0
+Physical member IDs [] · capabilities [0, 6, 9, 19]
+Sensor 4.608x3.168 mm · focal [3.72] mm · active Rect(0, 0 - 2880, 1980)
+Pixel array 2880x1980 · max-resolution pixel array null
+JPEG 2880x1980, 2640x1980, 2640x1488, 1968x1968, 2560x1440, 2640x1216, 1920x1440, 2336x1080, 1920x1080, 1920x886, 1440x1080, 1088x1088, 1280x720, 960x720, 720x480, 640x480, 640x360, 352x288, 320x240, 256x144, 176x144 · selected 2880x1980 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [15, 20], [20, 20], [24, 24], [8, 30], [10, 30], [15, 30], [30, 30] · distortion modes null
+RAW unavailable · manual sensor false · ISO [40, 2500] · sensor exposure ns [100000, 100000000]
+AF modes [0] · minimum focus distance 0.0 dpt
+Optical stabilization [0] · video stabilization [0]
+AE steps [-30, 20] × 1/10 EV · hardware digital zoom limit 4.0

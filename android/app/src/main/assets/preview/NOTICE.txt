@@ -1,0 +1,9 @@
+FSRCNN-small ×2 pretrained weights from Saafke/FSRCNN_Tensorflow
+https://github.com/Saafke/FSRCNN_Tensorflow/tree/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d
+ESPCN ×2 pretrained weights from fannymonori/TF-ESPCN
+https://github.com/fannymonori/TF-ESPCN/tree/5c628eca82028161a53e1265cc3a5b571ab8625f
+
+Both are distributed under the Apache License, Version 2.0
+(see assets/licenses/LICENSE.txt in the signed APK).
+The weights were repacked into GPU-friendly arrays. Their source digests and
+reproducible conversion are recorded in scripts/pack-preview-models.py.

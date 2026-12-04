@@ -1,5 +1,6 @@
 package dev.a55.lens
 
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
@@ -15,7 +16,7 @@ import java.nio.ByteOrder
 import kotlin.math.*
 
 // One GL owner consumes the camera buffer once and draws the magnified view and its overview.
-internal class LensRenderer(target: SurfaceTexture, private val handler: Handler, private val onFrame: () -> Unit) {
+internal class LensRenderer(target: SurfaceTexture, private val handler: Handler, assets: AssetManager, private val onFrame: () -> Unit) {
     private val egl = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val config: EGLConfig
     private val context: android.opengl.EGLContext
@@ -35,12 +36,42 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     private var cameraSize = Size(4,3)
     private var orientation = 90
     private var display = 0
+    private val neural: LocalPreview?
+    private val basis = FloatArray(4)
+    private val white = floatArrayOf(1f, 1f, 1f)
+    private val displayGain = FloatArray(3)
+    private val scratch = FloatArray(3)
+    private var navBytes = ByteBuffer.allocateDirect(0)
+    private var navPixels = IntArray(0)
+    private var lastSourceTimestamp = 0L
+    private var startedWindow = 0L
     var crop = 1f
+        set(value) {
+            if (abs(value / field - 1f) > .09f) resetEnhancement()
+            field = value
+        }
+    var zoom = 1f
+    var thermal = 0
+    var enhancement = PreviewSettings()
+        set(value) {
+            if (value != field) resetEnhancement()
+            field = value
+        }
+    @Volatile var aiStats = PreviewStats()
+        private set
+    @Volatile var gpu = ""
+        private set
+    private val pollAi = object : Runnable {
+        override fun run() {
+            if (neural?.awaitCompletion() == true) handler.postDelayed(this, 3)
+        }
+    }
+
+    fun resetEnhancement() { neural?.reset(); aiStats = PreviewStats() }
     @Volatile var navigation: Bitmap? = null
         private set
     @Volatile var fps = 0f
         private set
-    private var startNs = 0L
     private var frames = 0
     private var lastThumb = 0L
     private var lastMean: FloatArray? = null
@@ -51,24 +82,45 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     private var locMatrix = 0
     private var locGain = 0
     private var locBasis = 0
+    private var locFilter = 0
+    private var locStepX = 0
+    private var locStepY = 0
+    private var locDetailWeight = 0
 
     init {
         check(EGL14.eglInitialize(egl, IntArray(1),0,IntArray(1),0))
         val cfg = arrayOfNulls<EGLConfig>(1)
-        val attrs = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE,EGL14.EGL_WINDOW_BIT,
+        val attrs = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT or android.opengl.EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE,EGL14.EGL_WINDOW_BIT,
             EGL14.EGL_RED_SIZE,8,EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_ALPHA_SIZE,8,EGL14.EGL_NONE)
-        check(EGL14.eglChooseConfig(egl,attrs,0,cfg,0,1,IntArray(1),0))
+        val configs = IntArray(1)
+        if (!EGL14.eglChooseConfig(egl,attrs,0,cfg,0,1,configs,0) || configs[0] == 0) {
+            attrs[1] = EGL14.EGL_OPENGL_ES2_BIT
+            check(EGL14.eglChooseConfig(egl,attrs,0,cfg,0,1,configs,0))
+        }
         config = requireNotNull(cfg[0])
-        context = EGL14.eglCreateContext(egl, config, EGL14.EGL_NO_CONTEXT,intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION,2,EGL14.EGL_NONE),0)
+        val modern = EGL14.eglCreateContext(egl, config, EGL14.EGL_NO_CONTEXT,
+            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION,3,EGL14.EGL_NONE),0)
+        context = if (modern != EGL14.EGL_NO_CONTEXT) modern else EGL14.eglCreateContext(egl, config,
+            EGL14.EGL_NO_CONTEXT,intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION,2,EGL14.EGL_NONE),0)
         window = EGL14.eglCreateWindowSurface(egl,config,targetSurface,intArrayOf(EGL14.EGL_NONE),0)
         check(EGL14.eglMakeCurrent(egl,window,window,context))
+        val version = glGetString(GL_VERSION).orEmpty()
+        gpu = "${glGetString(GL_RENDERER)} · $version"
+        val compute = Regex("""OpenGL ES (\d+)\.(\d+)""").find(version)?.let {
+            val major = it.groupValues[1].toInt()
+            major > 3 || major == 3 && it.groupValues[2].toInt() >= 1
+        } == true
+        neural = if (compute) LocalPreview(assets) else null
+        android.util.Log.i("A55Preview", "$gpu · compute=$compute")
         val vs = shader(GL_VERTEX_SHADER,"""
             attribute vec2 pos;
             uniform mat4 sensor;
             uniform mat2 basis;
             varying vec2 uv;
+            varying vec2 screen;
             void main() {
                 uv = (sensor * vec4(vec2(0.5) + basis * pos * 0.5, 0.0, 1.0)).xy;
+                screen = pos * .5 + .5;
                 gl_Position = vec4(pos, 0.0, 1.0);
             }
         """)
@@ -77,8 +129,35 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             precision mediump float;
             uniform samplerExternalOES image;
             uniform vec3 gain;
+            uniform sampler2D detailMap;
+            uniform float detailWeight;
+            uniform float filterStrength;
+            uniform vec2 stepX;
+            uniform vec2 stepY;
             varying vec2 uv;
-            void main() { gl_FragColor = vec4(texture2D(image, uv).rgb * gain, 1.0); }
+            varying vec2 screen;
+            const vec3 luma = vec3(.299,.587,.114);
+            void main() {
+                vec3 rgb = texture2D(image,uv).rgb;
+                float y = dot(rgb,luma);
+                if (filterStrength > 0.0) {
+                    vec4 n = vec4(dot(texture2D(image,uv+stepX).rgb,luma),dot(texture2D(image,uv-stepX).rgb,luma),
+                                   dot(texture2D(image,uv+stepY).rgb,luma),dot(texture2D(image,uv-stepY).rgb,luma));
+                    vec4 d = n-y;
+                    vec4 w = 1.0-smoothstep(vec4(.008),vec4(.050),abs(d));
+                    float smooth = dot(d,w)/(1.0+dot(w,vec4(1.0)));
+                    float edge = clamp(-dot(d,vec4(.25)),-.024,.024);
+                    float contrast = smoothstep(.015,.065,abs(edge));
+                    rgb += filterStrength*(smooth*.35 + edge*(.12+.32*contrast));
+                }
+                if (detailWeight > 0.0) {
+                    vec2 ai = texture2D(detailMap,screen).rg;
+                    // Motion/AE changes should reveal the newer camera frame immediately.
+                    float valid = 1.0-smoothstep(.018,.075,abs(y-ai.g));
+                    rgb += ai.r*valid*detailWeight;
+                }
+                gl_FragColor = vec4(clamp(rgb * gain,0.0,1.0),1.0);
+            }
         """.trimIndent())
         program = glCreateProgram()
         glAttachShader(program,vs); glAttachShader(program,fs); glLinkProgram(program)
@@ -90,6 +169,12 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         locMatrix = glGetUniformLocation(program,"sensor")
         locGain = glGetUniformLocation(program,"gain")
         locBasis = glGetUniformLocation(program,"basis")
+        locFilter = glGetUniformLocation(program,"filterStrength")
+        locStepX = glGetUniformLocation(program,"stepX")
+        locStepY = glGetUniformLocation(program,"stepY")
+        locDetailWeight = glGetUniformLocation(program,"detailWeight")
+        glUseProgram(program)
+        glUniform1i(glGetUniformLocation(program,"detailMap"),1)
     }
 
     private fun shader(type: Int, code: String): Int {
@@ -102,6 +187,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     }
 
     fun resize(w:Int,h:Int,displayDegrees:Int) {
+        if (w != outputW || h != outputH || displayDegrees != display) resetEnhancement()
         outputW = w.coerceAtLeast(1); outputH = h.coerceAtLeast(1); display = displayDegrees
     }
 
@@ -110,7 +196,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         previousMean = lastMean
         gains = floatArrayOf(1f,1f,1f)
         lastMean = null
-        startNs = 0; frames = 0; fps = 0f
+        frames = 0; fps = 0f; lastSourceTimestamp = 0L; startedWindow = 0L
         cameraSize = size; orientation = sensorOrientation
         val names = IntArray(1)
         glGenTextures(1,names,0); tex = names[0]
@@ -133,9 +219,21 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         if (tex!=0) glDeleteTextures(1,intArrayOf(tex),0)
         tex = 0
         navigation = null
+        resetEnhancement()
     }
 
-    private fun draw(w:Int,h:Int,scale:Float,rgb:FloatArray) {
+    private fun draw(w:Int,h:Int,scale:Float,rgb:FloatArray,filter:Float = 0f,detail:Int = 0,weight:Float = 0f) {
+        glUseProgram(program)
+        glActiveTexture(GL_TEXTURE0)
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES,tex)
+        glUniformMatrix4fv(locMatrix,1,false,uv,0)
+        glEnableVertexAttribArray(locPos)
+        glVertexAttribPointer(locPos,2,GL_FLOAT,false,0,positions)
+        glActiveTexture(GL_TEXTURE1)
+        glBindTexture(GL_TEXTURE_2D,detail)
+        glActiveTexture(GL_TEXTURE0)
+        glUniform1f(locDetailWeight, weight)
+        glUniform1f(locFilter, filter)
         glViewport(0,0,w,h)
         val rotated = (orientation - display + 360) % 180 != 0
         val aspect = if (rotated) cameraSize.height.toFloat()/cameraSize.width else cameraSize.width.toFloat()/cameraSize.height
@@ -145,7 +243,10 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         val sy = min(1f,aspect/viewAspect)/scale
         val a = display * Math.PI / 180
         val c = cos(a).toFloat(); val s = sin(a).toFloat()
-        glUniformMatrix2fv(locBasis,1,false,floatArrayOf(c*sx,-s*sx,s*sy,c*sy),0)
+        basis[0] = c*sx; basis[1] = -s*sx; basis[2] = s*sy; basis[3] = c*sy
+        glUniformMatrix2fv(locBasis,1,false,basis,0)
+        glUniform2f(locStepX,(uv[0]*basis[0]+uv[4]*basis[1])/w,(uv[1]*basis[0]+uv[5]*basis[1])/w)
+        glUniform2f(locStepY,(uv[0]*basis[2]+uv[4]*basis[3])/h,(uv[1]*basis[2]+uv[5]*basis[3])/h)
         glUniform3fv(locGain,1,rgb,0)
         glDrawArrays(GL_TRIANGLE_STRIP,0,4)
     }
@@ -153,32 +254,30 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     private fun frame(input: SurfaceTexture) {
         input.updateTexImage()
         input.getTransformMatrix(uv)
-        glUseProgram(program)
-        glBindTexture(GL_TEXTURE_EXTERNAL_OES,tex)
-        glUniformMatrix4fv(locMatrix,1,false,uv,0)
-        glEnableVertexAttribArray(locPos)
-        glVertexAttribPointer(locPos,2,GL_FLOAT,false,0,positions)
+        val timestamp = input.timestamp
+        if (timestamp <= lastSourceTimestamp) return
         val now = SystemClock.elapsedRealtime()
-        val white = floatArrayOf(1f,1f,1f)
-        if (now-lastThumb>=220 || lastMean == null) {
+        if (lastMean == null || zoom >= NAVIGATION_ZOOM && now-lastThumb>=220 || now-lastThumb>=350) {
             lastThumb = now
             draw(8,8,crop,white)
             meanPixel.clear()
             glReadPixels(0,0,8,8,GL_RGBA,GL_UNSIGNED_BYTE,meanPixel)
-            val avg = FloatArray(3)
+            val avg = scratch.apply { fill(0f) }
             for (p in 0 until 64) for (ch in 0..2) avg[ch] += (meanPixel.get(p*4+ch).toInt() and 255)/64f
             previousMean?.let { old ->
                 gains = FloatArray(3) { (old[it]/max(8f,avg[it])).coerceIn(0.72f,1.4f) }
                 previousMean = null; gainedAt = now
             }
-            lastMean = avg
-            if (crop >= 7f) {
+            if (lastMean == null) lastMean = avg.copyOf() else avg.copyInto(lastMean!!)
+            if (zoom >= NAVIGATION_ZOOM) {
                 val w = min(160,outputW)
                 val h = (w.toFloat()*outputH/outputW).roundToInt().coerceIn(1,min(320,outputH))
                 draw(w,h,1f,white)
-                val bytes = ByteBuffer.allocateDirect(w*h*4).order(ByteOrder.nativeOrder())
+                if (navBytes.capacity() < w*h*4) navBytes = ByteBuffer.allocateDirect(w*h*4)
+                val bytes = navBytes.apply { clear() }
                 glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,bytes)
-                val pixels = IntArray(w*h)
+                if (navPixels.size < w*h) navPixels = IntArray(w*h)
+                val pixels = navPixels
                 for (y in 0 until h) for (x in 0 until w) {
                     val i = ((h-1-y)*w+x)*4
                     pixels[y*w+x] = android.graphics.Color.rgb(bytes.get(i).toInt() and 255,bytes.get(i+1).toInt() and 255,bytes.get(i+2).toInt() and 255)
@@ -187,22 +286,35 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             } else navigation = null
         }
         val mix = (1f-(now-gainedAt)/500f).coerceIn(0f,1f)
-        val rgb = FloatArray(3) { 1f+mix*(gains[it]-1f) }
-        draw(outputW,outputH,crop,rgb)
+        for (i in displayGain.indices) displayGain[i] = 1f + mix * (gains[i] - 1f)
+        val level = enhancement.level(zoom)
+        val allowSpatial = level != PreviewMode.OFF && thermal < android.os.PowerManager.THERMAL_STATUS_SEVERE
+        neural?.choose(enhancement, zoom, crop, thermal)
+        aiStats = neural?.stats ?: PreviewStats(
+            if (allowSpatial) PreviewMode.LOW else PreviewMode.OFF,
+            backend = if (allowSpatial) "GLES spatial filter" else "Native")
+        draw(outputW,outputH,crop,displayGain, if (allowSpatial) enhancement.strength else 0f,
+            neural?.detail ?: 0, neural?.detailStrength ?: 0f)
         if (EGL14.eglSwapBuffers(egl,window)) {
-            val t = input.timestamp
-            if (startNs==0L) startNs = t
+            val receipt = SystemClock.elapsedRealtimeNanos()
+            if (startedWindow == 0L) startedWindow = receipt
             frames++
-            if (t-startNs >= 1_000_000_000L) {
-                fps = (frames-1)*1e9f/(t-startNs)
-                frames = 1; startNs = t
+            if (receipt-startedWindow >= 1_000_000_000L) {
+                fps = frames*1e9f/(receipt-startedWindow)
+                frames = 0; startedWindow = receipt
             }
             onFrame()
+        }
+        lastSourceTimestamp = timestamp
+        if (neural?.submit(enhancement,crop,outputW,outputH,thermal) { w,h -> draw(w,h,crop,white) } == true) {
+            handler.removeCallbacks(pollAi)
+            handler.postDelayed(pollAi, 3)
         }
     }
 
     fun close() {
-        disconnect(); glDeleteProgram(program)
+        handler.removeCallbacks(pollAi)
+        disconnect(); neural?.close(); glDeleteProgram(program)
         EGL14.eglMakeCurrent(egl,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
         EGL14.eglDestroySurface(egl,window); EGL14.eglDestroyContext(egl,context)
         EGL14.eglReleaseThread(); EGL14.eglTerminate(egl)

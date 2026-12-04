@@ -13,14 +13,14 @@ All four report LIMITED hardware level. The public rear IDs advertise burst capt
 
 ## Zoom and capture
 
-Version 1.1 uses ultrawide below 5×, including 1× and 4.99×, and main from 5× through 100×. The table gives calculated framing using measured sensor characteristics. The 0.6× setting uses the full width of ID 2. For the selected lens, divide the requested relative zoom by 0.6 and multiply by the ratio of ultrawide to selected lens focal length per millimeter of sensor width. This keeps the nominal angle of view continuous when the app changes cameras. Main and ultrawide optical centers, distortion correction, and viewpoint differ. The app does not geometrically register the sensors. The 35 mm readout uses sensor-diagonal equivalence and the same digital crop.
+Version 1.3 uses ultrawide below 2×, including 1× and 1.99×, and main from 2× through 100×. The table gives calculated framing using measured sensor characteristics. The 0.6× setting uses the full width of ID 2. For the selected lens, divide the requested relative zoom by 0.6 and multiply by the ratio of ultrawide to selected lens focal length per millimeter of sensor width. This keeps the nominal angle of view continuous when the app changes cameras. Main and ultrawide optical centers, distortion correction, and viewpoint differ. The app does not geometrically register the sensors. The 35 mm readout uses sensor-diagonal equivalence and the same digital crop.
 
 | Display zoom | Physical ID | Digital crop of native image | Estimated width of contributing original pixels | Equivalent framing |
 |---|---:|---:|---:|---:|
 | 0.6× | 2 | 1.000× | 4000 | 13.4 mm |
 | 1× | 2 | 1.667× | 2400 | 22.4 mm |
-| 4.99× | 2 | 8.317× | 481 | 111.8 mm |
-| 5× | 0 | 4.767× | 856 | 112.0 mm |
+| 1.99× | 2 | 3.317× | 1206 | 44.59 mm |
+| 2× | 0 | 1.907× | 2140 | 44.81 mm |
 | 10× | 0 | 9.535× | 428 | 224.1 mm |
 | 100× | 0 | 95.346× | 43 | 2240.6 mm |
 
@@ -49,9 +49,9 @@ The renderer produced a navigation bitmap at 9.99×, 10× and 100×. The activit
 
 Build the app with `scripts/build-android.sh`, unlock an authorized A55 connected by ADB, and point it at a textured, stationary subject. Run `tests/camera2/run.sh` with the same `JAVA_HOME` and `A55_TOOLS` as the build. The probe installs as a separate test application, writes actual photos into the gallery, and prints its diagnostic output directory. It checks the ID sequence, burst count and resume FPS. You can uninstall the test app with `adb uninstall dev.a55.probe`.
 
-For an optical comparison, hold the handset stationary on a support and capture the same flat, distant target at 4.99× and 5×. Compare the target's size and center position in both local JPEGs. Use an asymmetric target to check landscape and portrait orientation. Move a textured subject through a burst to assess motion handling separately from the stationary comparison.
+For an optical comparison, hold the handset stationary on a support and capture the same flat, distant target at 1.99× and 2×. Compare the target's size and center position in both local JPEGs. Use an asymmetric target to check landscape and portrait orientation. Move a textured subject through a burst to assess motion handling separately from the stationary comparison.
 
-## Device measurements with the 5× handoff
+## Historical device measurements with the 5× handoff
 
 The updated engine ran the probe on the same handset. The gallery received actual JPEGs at every requested setting. Crossing downward from 100× to 4.99× reopened ID 2. At 5× the center crop took approximately 856 pixels across from the 4080-pixel main image, compared with approximately 481 from the ultrawide at 4.99×. These widths describe the geometrical crop. A resolution chart would be needed to measure resolved detail.
 
@@ -67,3 +67,8 @@ The updated engine ran the probe on the same handset. The gallery received actua
 | 0.6× on return | 2 | 1 | 378 ms | 24.95 |
 
 The renderer resumed at 26.42 FPS after session teardown. The reported equivalent framing on the two sides of the boundary was 111.81 mm and 112.03 mm. [5× device log](evidence/camera2-probe-v1.1.txt) · [Device inventory from this run](evidence/camera2-device-v1.1.txt)
+
+
+## Device measurements with the 2× handoff
+
+The physical A55 probe verified 0.6×, 1× and 1.99× on ID 2, then 2×, 10× and 100× on ID 0, and a return to ID 2 at 1.99×. It saved all three ultrawide burst originals at 1.99×. The measured Camera2 geometry gives 44.59 mm equivalent at 1.99× and 44.81 mm at 2×. Both preview and conventional JPEG use the same lens-relative center crop. Lens parallax and sensor/ISP differences still affect registration. [On-device log](evidence/camera2-probe-2x.txt)

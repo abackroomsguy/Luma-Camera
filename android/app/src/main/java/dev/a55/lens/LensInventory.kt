@@ -29,6 +29,12 @@ internal class Lens(val id: String, val c: C) {
         preview.filter { abs(it.width.toDouble() / it.height - ratio) < 0.02 }
             .ifEmpty { preview }.maxByOrNull { area(it) }
     }
+    val previewFps = preview?.let { size ->
+        val duration = streams.getOutputMinFrameDuration(SurfaceTexture::class.java, size)
+        val limit = if (duration > 0) (1e9 / duration).toInt() else 30
+        c.get(C.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.filter { it.upper <= maxOf(30, limit+1) }
+            ?.maxWithOrNull(compareBy({ it.upper }, { it.lower <= 15 }, { it.lower }))
+    }
     private fun area(s: Size) = s.width.toLong() * s.height
 
     fun describe(): String = buildString {
@@ -36,7 +42,8 @@ internal class Lens(val id: String, val c: C) {
         appendLine("Physical member IDs ${c.physicalCameraIds.sorted()} · capabilities ${caps.sorted()}")
         appendLine("Sensor $sensor mm · focal ${c.get(C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.contentToString()} mm · active ${c.get(C.SENSOR_INFO_ACTIVE_ARRAY_SIZE)}")
         appendLine("Pixel array ${c.get(C.SENSOR_INFO_PIXEL_ARRAY_SIZE)} · max-resolution pixel array ${c.get(C.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION)}")
-        appendLine("JPEG ${jpegSizes.joinToString()} · selected ${jpeg ?: "unavailable"} · preview $preview")
+        appendLine("JPEG ${jpegSizes.joinToString()} · selected ${jpeg ?: "unavailable"} · preview $preview · requested AE FPS $previewFps")
+        appendLine("AE FPS ranges ${c.get(C.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.joinToString()} · distortion modes ${c.get(C.DISTORTION_CORRECTION_AVAILABLE_MODES)?.contentToString()}")
         appendLine("RAW ${raw ?: "unavailable"} · manual sensor $manual · ISO ${c.get(C.SENSOR_INFO_SENSITIVITY_RANGE)} · sensor exposure ns ${c.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE)}")
         appendLine("AF modes ${c.get(C.CONTROL_AF_AVAILABLE_MODES)?.contentToString()} · minimum focus distance ${c.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE)} dpt")
         appendLine("Optical stabilization ${c.get(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.contentToString()} · video stabilization ${c.get(C.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.contentToString()}")

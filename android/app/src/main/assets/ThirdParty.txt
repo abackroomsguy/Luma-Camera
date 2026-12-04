@@ -10,3 +10,8 @@ https://developer.android.com/jetpack/androidx/releases/exifinterface
 
 OkHttp's Public Suffix List data and original NOTICE are packaged together in
 okhttp3/internal/publicsuffix.
+
+Pretrained luminance model weights, repacked for OpenGL ES compute:
+FSRCNN-small x2, Saafke/FSRCNN_Tensorflow (Apache License 2.0)
+ESPCN x2, fannymonori/TF-ESPCN (Apache License 2.0)
+See preview/NOTICE.txt for immutable source references.

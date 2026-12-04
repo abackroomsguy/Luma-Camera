@@ -19,3 +19,9 @@
 - A service restart interrupted one legacy multipart enhancement during development. The phone retained its originals. New jobs persist the frame sizes and processing options for recovery when the service restarts. The runnable scripts and evidence contain no private pairing tokens, private keys or camera pixels.
 - Verified six desktop regression tests, package compatibility in the Python environment, shell syntax and the signed APK. Packaged Kotlin, Square and AndroidX dependency notices alongside the independent Android code. The release build publishes its APK after signature verification.
 - After the restart the paired phone also sent a three-frame ultrawide burst at full field of view. The service fused three frames and returned a 3000×4000 Real-ESRGAN result using TensorRT in 8.82 s of processing. The Wi-Fi evidence records seven finished phone jobs through this point.
+
+## 4 December 2026 · A55 Lens 1.3
+
+- Reused the existing camera, controls, desktop client, MediaStore writer and package identity. Changed the physical route to 2× and tested both directions on the SM-A556B.
+- Implemented OpenGL ES compute preview restoration with bounded GPU work and conservative spatial and temporal processing. Measured FSRCNN-small and ESPCN on the Xclipse 530. The app defaults to Off and permits Low, Medium, High and Auto.
+- Tested the installed APK, fixed a startup crash from a malformed gallery icon coordinate pair, and verified a 2× full-resolution burst, separate JPEG crop metadata and the AI Gallery launch. Exported a sample sidecar from the device. Added the shared ADB lock to the test entry point.

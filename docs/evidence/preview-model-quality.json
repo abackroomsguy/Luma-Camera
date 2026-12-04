@@ -1,0 +1,16 @@
+{
+  "fixture": "synthetic gray texture, edges and type with Gaussian perturbation",
+  "bilinear_psnr": 33.08439636230469,
+  "candidates": {
+    "fsrcnn": {
+      "checkpoint_agreement_abs_mean": 0.00011388322309358045,
+      "raw_network_psnr": 35.044837951660156,
+      "bounded_blend_psnr": 33.66526412963867
+    },
+    "espcn": {
+      "checkpoint_agreement_abs_mean": 0.00012724353291559964,
+      "raw_network_psnr": 35.22865676879883,
+      "bounded_blend_psnr": 33.74147033691406
+    }
+  }
+}

@@ -8,9 +8,9 @@ import android.view.View
 import kotlin.math.*
 
 internal const val GOLD = 0xFFFFCF39.toInt()
-internal val stops = floatArrayOf(.6f,1f,3f,5f,10f,20f,30f,50f,100f)
+internal val stops = floatArrayOf(.6f,1f,2f,3f,5f,10f,20f,30f,50f,100f)
 internal fun zoomText(z:Float) = when {
-    usesUltrawide(z) && z > MAIN_HANDOFF - .01f -> "4.99"
+    usesUltrawide(z) && z > MAIN_HANDOFF - .01f -> "1.99"
     z>=10f -> if(abs(z-z.roundToInt())<.05f) z.roundToInt().toString() else "%.1f".format(java.util.Locale.US,z)
     abs(z-z.roundToInt())<.005f -> z.roundToInt().toString()
     else -> "%.2f".format(java.util.Locale.US,z).trimEnd('0').trimEnd('.')
@@ -67,7 +67,7 @@ internal class FinderOverlay(ctx:Context):View(ctx){
     }
 }
 
-internal class Wheel(ctx:Context, private val changed:(Float)->Unit):View(ctx){
+internal class Wheel(ctx:Context, private val changed:(Float)->Unit, private val settle:()->Unit):View(ctx){
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     var zoom=1f
         set(v){field=v;invalidate()}
@@ -75,6 +75,7 @@ internal class Wheel(ctx:Context, private val changed:(Float)->Unit):View(ctx){
     private var downX=0f
     private val d=resources.displayMetrics.density
     private val arcScale=.72
+    private val ticks = FloatArray(181) { .6f*(100f/.6f).pow(it/180f) }
     private fun angle(value:Float)=ln(value.toDouble()/zoom)*arcScale
     override fun onDraw(c:Canvas){
         val radius=width*.65f
@@ -82,7 +83,6 @@ internal class Wheel(ctx:Context, private val changed:(Float)->Unit):View(ctx){
         val cy=radius+20*d
         p.style=Paint.Style.FILL;p.color=0xe71c1d1e.toInt();c.drawCircle(cx,cy,radius+8*d,p)
         p.strokeWidth=1.15f*d
-        val ticks=(0..180).map{.6f*(100f/.6f).pow(it/180f)}
         for(z in ticks){
             val a=angle(z);if(abs(a)>1.25)continue
             val r=radius-2*d
@@ -107,7 +107,8 @@ internal class Wheel(ctx:Context, private val changed:(Float)->Unit):View(ctx){
                 val target=(zoom*exp(a/arcScale)).toFloat().coerceIn(.6f,100f)
                 changed(stops.minBy{abs(ln(it/target))})
                 performClick()
-            }}
+            };settle()}
+            MotionEvent.ACTION_CANCEL->settle()
         }
         return true
     }

@@ -13,7 +13,36 @@ class Probe:Activity() {
     val h=Handler(Looper.getMainLooper())
     var i=0
     var started=false
-    var zs=floatArrayOf(.6f,1f,4.99f,5f,10f,100f,4.99f,.6f)
+    private val benchmark get() = intent.getBooleanExtra("benchmark",false)
+    private val thermal by lazy { getSystemService(android.os.PowerManager::class.java) }
+    private val battery by lazy { getSystemService(android.os.BatteryManager::class.java) }
+
+    private fun benchmark() {
+        val variants = listOf(
+            PreviewSettings(PreviewMode.OFF),
+            PreviewSettings(PreviewMode.LOW),
+            PreviewSettings(PreviewMode.MEDIUM,benchmarkModel=PreviewModel.FSRCNN,benchmarkSide=128),
+            PreviewSettings(PreviewMode.MEDIUM,benchmarkModel=PreviewModel.ESPCN,benchmarkSide=128),
+            PreviewSettings(PreviewMode.MEDIUM),
+            PreviewSettings(PreviewMode.HIGH)
+        )
+        var elapsed = 0L
+        variants.forEachIndexed { index, setup ->
+            h.postDelayed({ engine.setPreviewEnhancement(setup); engine.updateThermalStatus(thermal.currentThermalStatus) },elapsed)
+            for (sample in 1..5) h.postDelayed({
+                val ai = engine.previewStats()
+                Log.i("A55Probe","BENCH case=$index sample=$sample native=${engine.nativeCameraFps()} " +
+                    "render=${engine.cameraFps()} thermal=${thermal.currentThermalStatus} drops=${engine.droppedPreviewFrames()} " +
+                    "batteryUa=${battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)} $ai")
+            },elapsed + 3500L + sample*1000L)
+            elapsed += 9000L
+        }
+        h.postDelayed({
+            Log.i("A55Probe","BENCH_DONE")
+            finish()
+        },elapsed)
+    }
+    var zs=floatArrayOf(.6f,1f,1.99f,2f,10f,100f,1.99f,.6f)
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
         window.addFlags(128)
@@ -24,7 +53,7 @@ class Probe:Activity() {
         setContentView(frame)
         engine=CameraEngine(this,texture,{ msg ->
             Log.i("A55Probe","status=$msg")
-            if (!started && " · ID " in msg) { started=true; h.postDelayed({ step() },1200) }
+            if (!started && " · ID " in msg) { started=true; h.postDelayed({ if (benchmark) benchmark() else step() },1200) }
         },{bundle ->
             Log.i("A55Probe","result zoom=${bundle.zoom} id=${bundle.cameraId} crop=${bundle.crop} originals=${bundle.originals.size} output=${bundle.photo}")
             i++
@@ -34,13 +63,17 @@ class Probe:Activity() {
                 h.postDelayed({ engine.start(); h.postDelayed({ Log.i("A55Probe","RESUME fps=${engine.cameraFps()}");finish() },2500) },800)
             }
         })
+        if (benchmark) {
+            engine.setZoom(12f)
+            if (intent.getBooleanExtra("fixed",false)) engine.useFixedBenchmarkFps()
+        }
     }
     fun step(){
         val nav=engine.navigationFrame()
         val snap=engine.previewFrame(240)
         Log.i("A55Probe","preview zoom=${zs[i]} fps=${engine.cameraFps()} nav=${nav?.width} equivalent=${engine.fieldEquivalentMm()} snapshot=${snap?.width}x${snap?.height} lum=${snap?.getPixel(100,100)}")
         engine.focus(.47f,.51f);engine.setExposure(0)
-        h.postDelayed({ engine.capture(if (i==2) 3 else 1) },150)
+        h.postDelayed({ engine.capture(if (i==2) 3 else 1, metadataSidecar=i==2 || i==3) },150)
     }
     override fun onResume(){super.onResume();engine.start()}
     override fun onPause(){engine.stop();super.onPause()}

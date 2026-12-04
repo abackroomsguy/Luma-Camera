@@ -1,6 +1,6 @@
 # A55 Lens
 
-A native Kotlin still camera for the Galaxy A55, with an independently drawn Vivo-style camera interface and an optional paired desktop processor. The app opens the ultrawide from 0.6× up to 5× and the main camera from exactly 5× through 100×. At 1× and 4.99× it still uses the ultrawide. The physical A55 test identified these as Camera2 IDs 2 and 0 respectively.
+A native Kotlin still camera for the Galaxy A55, with an independently drawn Vivo-style camera interface and an optional paired desktop processor. The app opens the ultrawide from 0.6× to below 2× and the main camera from exactly 2× through 100×. At 1× and 1.99× it still uses the ultrawide. The physical A55 test identified these as Camera2 IDs 2 and 0 respectively.
 
 ## Use the camera
 
@@ -9,8 +9,14 @@ Install [the signed APK](builds/a55-lens.apk), open **A55 Lens** and grant camer
 - Tap a zoom value, pinch in the viewfinder, or open the circular dial to the right of the shutter. Drag the dial for continuous framing or tap a marked preset. The inset from 10× shows the wider scene. The focal-length readout describes equivalent framing. EXIF on a digital derivative records the actual lens and digital crop.
 - Tap to focus and meter. Drag vertically for exposure compensation. The main lens supports autofocus and the ultrawide has fixed focus. **Pro** exposes controls according to Camera2 capabilities. The A55 rear cameras advertise JPEG and burst support. RAW and manual sensor exposure are unavailable on this firmware.
 - Use the shutter or a volume key for a still. Select **Burst** or hold the shutter for three frames. The lower-left thumbnail opens recent photos. Swipe in the gallery to review them. With a desktop paired and an enhancement mode selected, **Enhance** reprocesses a local capture using its saved original frames.
-- Use **AI → OFF** for conventional local photos. **NATURAL** uses conservative SwinIR restoration and burst fusion when enabled. **EXTREME** defaults to Real-ESRGAN and can invent detail. Each enhanced JPEG carries its mode, model, generative status, crop and frame counts. The phone retains the original frames in `DCIM/A55 Lens` and writes desktop results to `Pictures/A55 Lens/Enhanced`.
+- Use **Settings → Enhancement → OFF** for conventional local photos. **NATURAL** uses conservative SwinIR restoration and burst fusion when enabled. **EXTREME** defaults to Real-ESRGAN and can invent detail. Each enhanced JPEG carries its mode, model, generative status, crop and frame counts. The phone retains the original frames in `DCIM/A55 Lens` and writes desktop results to `Pictures/A55 Lens/Enhanced`.
 - **Settings → Camera diagnostics** shows public camera IDs and capabilities, the active lens, digital crop, measured exposure and preview metrics. The paired desktop queue resumes while the app process is running and on the next launch.
+
+Tap **AI** for the on-device finder. **Low** uses a spatial filter, **Medium** uses conservative FSRCNN-small restoration, and **High** increases the neural contribution and resolution where the device can sustain it. **Auto** starts at a configurable zoom. The strength slider affects the finder only. Tap and hold the finder to lock exposure and focus where supported, then hold again or tap to unlock. You can show live metrics through **Settings → Performance overlay**.
+
+Enable **Capture metadata sidecars** to export JSON into `Download/A55 Lens`. The app's photo viewer shows **Open in AI Gallery** when the separate gallery is installed. It opens the selected MediaStore URI with a read grant.
+
+[On-device performance and verification](docs/preview.md)
 
 ## Run the desktop
 
@@ -28,7 +34,7 @@ For a new phone, run this local command, then open **Settings → Paired desktop
 desktop/start.sh pair-code
 ```
 
-For live enhancement, enable **Settings → Live AI preview** after pairing. Preview width and JPEG quality are configurable. One frame is in flight at a time and still jobs take priority. The native finder remains available during network loss. An authenticated endpoint and the optional GPU metrics message supply latency and throughput diagnostics.
+For the legacy remote finder, enable **Settings → Desktop live preview** after pairing and set the on-device preview to Off. Preview width and JPEG quality are configurable. One frame is in flight at a time and still jobs take priority. The native finder remains available during network loss. An authenticated endpoint and the optional GPU metrics message supply latency and throughput diagnostics.
 
 ## Build and verification
 

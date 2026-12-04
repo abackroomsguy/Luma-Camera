@@ -1,0 +1,1 @@
+  mCurrentFocus=Window{abe8801 u0 studio.luma.gallery/studio.luma.gallery.MainActivity}

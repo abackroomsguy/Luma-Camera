@@ -1,0 +1,54 @@
+[
+  {
+    "file": "Lens-1796420877004-215eaa-2.0x-digital.jpg",
+    "size": [
+      4080,
+      3060
+    ],
+    "lens_focal_mm": "5.54",
+    "exif_digital_zoom": "1.9069",
+    "description": "Camera2 ID 0; physical 5.54 mm; digital crop 1.9069x; simulated 2.00x; JPEG crop [970,727,3110,2332] of 4080x3060; no AI",
+    "exif_timestamp": "2026:12:04 22:47:57",
+    "orientation": 6,
+    "image_id": "1796420877004-215eaa"
+  },
+  {
+    "file": "Lens-1796420877004-215eaa-original-3.jpg",
+    "size": [
+      4080,
+      3060
+    ],
+    "lens_focal_mm": "5.54",
+    "exif_digital_zoom": "nan",
+    "description": null,
+    "exif_timestamp": "2026:12:04 22:47:57",
+    "orientation": 6,
+    "image_id": null
+  },
+  {
+    "file": "Lens-1796420877004-215eaa-original-2.jpg",
+    "size": [
+      4080,
+      3060
+    ],
+    "lens_focal_mm": "5.54",
+    "exif_digital_zoom": "nan",
+    "description": null,
+    "exif_timestamp": "2026:12:04 22:47:57",
+    "orientation": 6,
+    "image_id": null
+  },
+  {
+    "file": "Lens-1796420877004-215eaa-original-1.jpg",
+    "size": [
+      4080,
+      3060
+    ],
+    "lens_focal_mm": "5.54",
+    "exif_digital_zoom": "nan",
+    "description": null,
+    "exif_timestamp": "2026:12:04 22:47:57",
+    "orientation": 6,
+    "image_id": null
+  }
+]

@@ -1,5 +1,6 @@
 package dev.a55.lens
 
+import android.content.Intent
 import android.graphics.Color
 import android.hardware.camera2.CaptureRequest as R
 import android.net.Uri
@@ -58,10 +59,18 @@ internal class Panels(private val a:CameraActivity) {
         row(body,"RAW + JPEG",if(raw)onOff(prefs.getBoolean("raw",false)) else "Unavailable on this lens"){
             if(raw){toggle("raw",false);settings()}else Toast.makeText(a,"Camera2 does not advertise RAW_SENSOR on this lens",Toast.LENGTH_SHORT).show()
         }
+        section(body,"Viewfinder")
+        row(body,"On-device AI preview",prefs.getString("localPreview","OFF")!!){localPreview(::settings)}
+        row(body,"Performance overlay",onOff(prefs.getBoolean("previewOverlay",false))){
+            toggle("previewOverlay",false);a.applyPreviewSettings();settings()
+        }
+        row(body,"Capture metadata sidecars",onOff(prefs.getBoolean("captureSidecars",false))){
+            toggle("captureSidecars",false);settings()
+        }
         section(body,"Desktop processing")
         row(body,"Paired desktop",if(a.desktop.paired)a.desktop.address else "Pair device"){pairing()}
         row(body,"Processing queue","${a.desktop.queued}"){queue()}
-        row(body,"Live AI preview",onOff(prefs.getBoolean("live",false))){if(!a.desktop.paired)pairing() else {toggle("live",false);settings()}}
+        row(body,"Desktop live preview",onOff(prefs.getBoolean("live",false))){if(!a.desktop.paired)pairing() else {toggle("live",false);settings()}}
         row(body,"Preview resolution","${prefs.getInt("width",384)} px"){choice("Preview width",listOf(256,384,512,640).map{"$it px"},listOf(256,384,512,640).indexOf(prefs.getInt("width",384)),::settings){i->prefs.edit().putInt("width",listOf(256,384,512,640)[i]).apply();settings()}}
         row(body,"Preview JPEG quality","${prefs.getInt("quality",75)}"){choice("Preview JPEG quality",listOf("55","75","90"),listOf(55,75,90).indexOf(prefs.getInt("quality",75)),::settings){i->prefs.edit().putInt("quality",listOf(55,75,90)[i]).apply();settings()}}
         section(body,"Camera information")
@@ -72,6 +81,46 @@ internal class Panels(private val a:CameraActivity) {
     private fun choice(title:String,names:List<String>,selected:Int,back:(()->Unit)?,action:(Int)->Unit){
         page(title,back){body->names.forEachIndexed{i,name->row(body,name,if(i==selected)"●" else "",{action(i)})}}
     }
+    fun localPreview(back:(()->Unit)?=null): LinearLayout = page("AI preview",back) { body ->
+        val active = prefs.getString("localPreview","OFF")
+        for (mode in PreviewMode.entries) {
+            val label = mode.name.lowercase().replaceFirstChar { it.uppercase() }
+            row(body,label,if (mode.name==active) "●" else "") {
+                prefs.edit().putString("localPreview",mode.name).apply()
+                a.applyPreviewSettings()
+                a.dismissPanel()
+            }
+        }
+        paragraph(body,"Runs on this phone. Automatic mode increases strength above the selected zoom.")
+        row(body,"Auto starts at","${zoomText(prefs.getFloat("localPreviewZoom",5f))}×") {
+            val presets = listOf(2f,3f,5f,10f,20f)
+            choice("Automatic activation",presets.map{"${zoomText(it)}×"},presets.indexOf(prefs.getFloat("localPreviewZoom",5f)),
+                { localPreview(back) }) { index ->
+                prefs.edit().putFloat("localPreviewZoom",presets[index]).apply()
+                a.applyPreviewSettings()
+                localPreview(back)
+            }
+        }
+        section(body,"Strength")
+        val slider = SeekBar(a).apply {
+            max=80;progress=((prefs.getFloat("localPreviewStrength",.65f)-.2f)*100).roundToInt()
+            progressTintList=android.content.res.ColorStateList.valueOf(GOLD)
+            thumbTintList=android.content.res.ColorStateList.valueOf(GOLD)
+            contentDescription="Preview enhancement strength"
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar:SeekBar) {}
+                override fun onProgressChanged(bar:SeekBar, value:Int, user:Boolean) {
+                    if (user) {
+                        prefs.edit().putFloat("localPreviewStrength", .2f+value*.01f).apply()
+                        a.applyPreviewSettings()
+                    }
+                }
+                override fun onStopTrackingTouch(bar:SeekBar) {}
+            })
+        }
+        body.addView(slider,-1,d(42))
+    }
+
     fun enhancement(){page("Enhancement"){body->
         val options=listOf("OFF" to "Digital crop and interpolation on the phone.","NATURAL" to "Align and fuse captured frames for conservative restoration.","EXTREME" to "AI restoration can synthesize plausible details, especially at high zoom.")
         for((name,description) in options){
@@ -216,9 +265,22 @@ internal class Panels(private val a:CameraActivity) {
             setOnClickListener{enhanceExisting(history[ix],currentFile)}
         }
         frame.addView(enhance,FrameLayout.LayoutParams(d(84),d(36),Gravity.TOP or Gravity.END).apply{topMargin=top+d(6);rightMargin=d(12)})
+        fun galleryIntent(uri:Uri) = Intent(Intent.ACTION_VIEW).setPackage("studio.luma.gallery")
+            .setDataAndType(uri,"image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val galleryButton = a.label("Open in AI Gallery",13).apply {
+            background=a.shape(0xbf202023.toInt(),18)
+            visibility=View.GONE
+            setOnClickListener {
+                try { a.startActivity(galleryIntent(history[ix])) }
+                catch (_:android.content.ActivityNotFoundException) { a.tell("AI Gallery unavailable") }
+            }
+        }
+        frame.addView(galleryButton,FrameLayout.LayoutParams(d(144),d(36),Gravity.TOP or Gravity.END)
+            .apply { topMargin=top+d(6);rightMargin=d(106) })
         fun load(index:Int){
             ix=index.coerceIn(history.indices)
             enhance.visibility=View.GONE
+            galleryButton.visibility=View.GONE
             val requested=ix;val uri=history[ix]
             name.text="${ix+1} / ${history.size}"
             Thread{
@@ -227,6 +289,8 @@ internal class Panels(private val a:CameraActivity) {
                 a.runOnUiThread{
                     if(a.modal===frame && requested==ix){image.alpha=.3f;image.setImageBitmap(bmp);image.animate().alpha(1f).setDuration(160).start()
                         currentFile=filename
+                        galleryButton.visibility=if(bmp!=null && galleryIntent(uri).resolveActivity(a.packageManager)!=null)
+                            View.VISIBLE else View.GONE
                         enhance.visibility=if(filename.startsWith("Lens-") && bmp!=null)View.VISIBLE else View.GONE
                         val kind=when{filename.contains("EXTREME")->"Extreme · AI restored";filename.contains("NATURAL")->"Natural · enhanced";else->"Capture"}
                         name.text=if(bmp==null)"Image unavailable" else "$kind     ${ix+1} / ${history.size}"}

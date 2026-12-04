@@ -1,0 +1,27 @@
+{
+  "capture_id": "1796420925284-240637",
+  "capture_unix_ms": 1796420925284,
+  "exif_datetime_original": "2026:12:04 22:48:45",
+  "camera2_id": "0",
+  "focal_length_mm": 5.539999961853027,
+  "display_zoom": 2,
+  "digital_crop": 1.9069106578826904,
+  "jpeg_crop_ltrb": [
+    970,
+    727,
+    3110,
+    2332
+  ],
+  "jpeg_dimensions": [
+    4080,
+    3060
+  ],
+  "sensor_pixel_array": [
+    4080,
+    3060
+  ],
+  "original_uris": [
+    "content:\/\/media\/external\/images\/media\/35510"
+  ],
+  "display_uri": "content:\/\/media\/external\/images\/media\/35511"
+}

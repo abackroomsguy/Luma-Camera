@@ -37,7 +37,7 @@ dep="$cache/net/okhttp-4.12.0.jar:$cache/net/okio-jvm-3.6.0.jar:$cache/net/exif.
 fetch r8.jar https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.11.18/r8-8.11.18.jar fbe6f7d59d46d6296919f6cc4793536439921d357c9a6bbf45ea4acc3c8736a7
 cd "$work"
 mkdir -p assets/licenses
-cp "$src/assets/ThirdParty.txt" assets/
+cp -R "$src/assets/." assets/
 cp "$cache/kotlinc/license/"{LICENSE,NOTICE,COPYRIGHT}.txt assets/licenses/
 cp "$cache/kotlinc/license/third_party/"{gwt_license,threetenbp_license,guava_license,boost_LICENSE}.txt assets/licenses/
 unzip -p "$cache/exif.aar" META-INF/androidx/exifinterface/exifinterface/LICENSE.txt > assets/licenses/androidx-exif.txt
