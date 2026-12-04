@@ -16,15 +16,16 @@ The APK packages two Apache-2.0 pretrained luminance models through a determinis
 
 ## Physical A55 tests
 
-The probe requests a 600×800 finder at 12× and samples five one-second windows per case. The latency metric is smoothed CPU submission-to-fence observation and includes GPU scheduling and the small crop pass. It excludes sensor exposure and screen scanout. The rows below describe samples, so inference FPS can vary with camera exposure. Thermal status was 0 on all samples. BatteryManager values were collected while USB was connected and cannot establish energy consumption. Independent GPU utilization and sustained battery/thermal measurements are unavailable.
+The locked probe run used a 600×800 finder at 12× with the advertised fixed 30 FPS Camera2 range. It sampled five one-second windows per case. The latency metric is smoothed CPU submission-to-fence observation and includes GPU scheduling and the small crop pass. It excludes sensor exposure and screen scanout. The rows below describe samples, so inference FPS can vary with camera exposure. Thermal status was 0 on all samples. BatteryManager values were collected while USB was connected and cannot establish energy consumption. Independent GPU utilization and sustained battery/thermal measurements are unavailable.
 
-| Device run | Neural input | Observed neural latency |
-|---|---:|---:|
-| FSRCNN-small, fixed size | 96×128 | About 4–5 ms |
-| ESPCN, same fixed size | 96×128 | About 30–34 ms |
-| Production High, at 12× | 126×168 | About 7–8 ms |
+| Device run | Neural input | Median neural latency | Median inference FPS | Median preview FPS |
+|---|---:|---:|---:|---:|
+| FSRCNN-small, fixed size | 96×128 | 4.7 ms | 25.9 | 30.8 |
+| ESPCN, same fixed size | 96×128 | 30.3 ms | 22.3 | 30.1 |
+| Production Medium | 96×128 | 5.0 ms | 26.0 | 29.2 |
+| Production High | 126×168 | 7.9 ms | 25.6 | 29.9 |
 
-In the same run High recorded a median 28.4 AI FPS and 30.1 rendered FPS. Exposure limited some earlier windows to about 8.3 camera FPS. The short comparison established latency and throughput under those conditions. A host test compared the packed weights with checkpoint convolution on a synthetic texture, lines and lettering fixture. FSRCNN-small and ESPCN improved the fixture's bilinear PSNR by 0.58 dB and 0.66 dB respectively at the same bounded blend strength. This fixture has limited coverage of real motion and optics. [Device metrics](evidence/preview-a55-benchmark.txt) · [Model conversion and quality check](evidence/preview-model-quality.json)
+Native capture stayed near 30 FPS during the fixed-range comparison. Exposure can reduce frame rate in production. The short comparison measured latency and throughput under these conditions. A host test compared the packed weights with checkpoint convolution on a synthetic texture, lines and lettering fixture. FSRCNN-small and ESPCN improved the fixture's bilinear PSNR by 0.58 dB and 0.66 dB respectively at the same bounded blend strength. This fixture has limited coverage of real motion and optics. [Device metrics](evidence/preview-a55-benchmark.txt) · [Model conversion and quality check](evidence/preview-model-quality.json)
 
 The app saved a 2× burst of three 4080×3060 originals plus a separate 4080×3060 digital derivative. Android EXIF preserved the physical 5.54 mm focal length, time and orientation. The derivative included a 1.9069× digital crop and its actual JPEG bounds. The installed AI Gallery opened from the camera viewer using a MediaStore URI. Originals remain Camera2 JPEG bytes. Capture support for DNG remains gated on Camera2 RAW availability. [Capture EXIF](evidence/preview-capture-exif.json) · [Gallery launch evidence](evidence/ai-gallery-handoff.txt) · [Device-exported sidecar](evidence/capture-sidecar-example.json)
 

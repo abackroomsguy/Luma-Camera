@@ -25,3 +25,4 @@
 - Reused the existing camera, controls, desktop client, MediaStore writer and package identity. Changed the physical route to 2× and tested both directions on the SM-A556B.
 - Implemented OpenGL ES compute preview restoration with bounded GPU work and conservative spatial and temporal processing. Measured FSRCNN-small and ESPCN on the Xclipse 530. The app defaults to Off and permits Low, Medium, High and Auto.
 - Tested the installed APK, fixed a startup crash from a malformed gallery icon coordinate pair, and verified a 2× full-resolution burst, separate JPEG crop metadata and the AI Gallery launch. Exported a sample sidecar from the device. Added the shared ADB lock to the test entry point.
+- Repeated the complete routing, capture and preview restart sequence under the shared exclusive ADB lock. The fixed-30-FPS model comparison also held the lock through all 30 measurement windows and returned to the installed camera app before releasing it.
