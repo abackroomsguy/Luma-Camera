@@ -92,7 +92,7 @@ class CameraEngine(
     private var yuvReader: ImageReader? = null
     private var computationalEnabled=false
     private var configuredForComputational=false
-    private val rejectedYuv=mutableSetOf<String>()
+    private val yuvCandidateIndex=mutableMapOf<String,Int>()
     @Volatile private var lastAcquisition="No completed capture"
     @Volatile private var characteristicReport="Camera characteristics pending"
     @Volatile private var allowRaw = true
@@ -241,6 +241,7 @@ class CameraEngine(
         val key = "$dateTaken-${UUID.randomUUID().toString().take(6)}"
         var next = 0
         val originals = arrayOfNulls<Uri>(if(temporal!=null) 5 else n)
+        var halZslRequested=false
         var rawUri:Uri?=null
         var rawDone = !raw
         var stillMetadataReady = false
@@ -267,7 +268,12 @@ class CameraEngine(
             running = true
             if(inventory==null) {
                 val discovered=LensInventory(manager)
-                characteristicReport=discovered.report()
+                val features=context.packageManager.systemAvailableFeatures.mapNotNull { feature ->
+                    feature.name?.takeIf { it.contains("vulkan",true) || it.contains("opengles",true) ||
+                        it.contains("neural",true) }?.let { "$it (version ${feature.version})" }
+                }
+                characteristicReport=discovered.report()+"\nPlatform compute declarations: ${features.sorted()}\n" +
+                    "CPU instruction ABIs: ${android.os.Build.SUPPORTED_ABIS.contentToString()}\n"
                 inventory=discovered
                 File(context.filesDir, "camera2-diagnostics.txt").writeText(characteristicReport)
             }
@@ -541,7 +547,7 @@ class CameraEngine(
         jpeg=jpg; jpg.setOnImageAvailableListener({ reader -> consumeJpeg(reader) },camera)
         val outputs=mutableListOf(p,jpg.surface)
         configuredForComputational=computationalEnabled
-        if (computationalEnabled && l.id !in rejectedYuv) l.computationalSize?.let { size ->
+        if (computationalEnabled) l.computationalSizes.getOrNull(yuvCandidateIndex[l.id] ?: 0)?.let { size ->
             val ir=ImageReader.newInstance(size.width,size.height,ImageFormat.YUV_420_888,2)
             yuvReader=ir
             outputs.add(ir.surface)
@@ -568,15 +574,7 @@ class CameraEngine(
             override fun onConfigureFailed(s:CameraCaptureSession) {
                 s.close()
                 if (gen!=generation || d!==device || l!==lens || jpg!==jpeg) return
-                if (yuvReader!=null) {
-                    rejectedYuv.add(l.id)
-                    status("Computational YUV unavailable with this stream combination · using original JPEG")
-                    clearReaders()
-                    try { configure(d,l) } catch(e:Exception) { failed("Camera session: ${e.message}") }
-                } else if (rawReader!=null) {
-                    allowRaw=false; clearReaders()
-                    try { configure(d,l) } catch (e:Exception) { failed("Camera session: ${e.message}") }
-                } else failed("Camera ${l.id} rejected preview/JPEG combination")
+                retryConfiguration(d,l,"Camera ${l.id} rejected stream combination")
             }
         }
         try {
@@ -586,12 +584,22 @@ class CameraEngine(
                     Executor { command -> camera.post(command) },callback))
             } else d.createCaptureSession(outputs,callback,camera)
         } catch(e:Exception) {
-            if (yuvReader==null) throw e
-            rejectedYuv.add(l.id)
-            status("Optional YUV session rejected · retaining JPEG")
-            clearReaders()
-            configure(d,l)
+            retryConfiguration(d,l,"Camera session: ${e.message}")
         }
+    }
+
+    private fun retryConfiguration(d:CameraDevice,l:Lens,reason:String) {
+        if (yuvReader!=null) {
+            val next=(yuvCandidateIndex[l.id] ?: 0)+1
+            yuvCandidateIndex[l.id]=next
+            val reduced=l.computationalSizes.getOrNull(next)
+            status(if (reduced!=null) "Retrying computational YUV at $reduced" else "Optional YUV unavailable · preserving full JPEG")
+        } else if (rawReader!=null) {
+            allowRaw=false
+            status("Optional RAW unavailable with this stream combination · preserving full JPEG")
+        } else { failed(reason);return }
+        clearReaders()
+        try { configure(d,l) } catch(e:Exception) { failed("Camera session: ${e.message}") }
     }
 
     private fun request(device: CameraDevice, template: Int, lens: Lens): R.Builder =
@@ -778,6 +786,11 @@ class CameraEngine(
                     if(b.raw && i==0) addTarget(rawReader!!.surface)
                     setTag(i)
                     controls(this,b.lens)
+                    if(!b.requestedPlan && b.n==1 && !b.raw && !torch && iso==null && time==null &&
+                        videoOptions==null && b.lens.halZsl) {
+                        set(R.CONTROL_ENABLE_ZSL,true)
+                        b.halZslRequested=true
+                    }
                     if(t!=null && delta!=0f) set(R.CONTROL_AE_EXPOSURE_COMPENSATION,comp)
                     set(R.JPEG_ORIENTATION,b.jpegOrientation)
                     set(R.JPEG_QUALITY,96.toByte())
@@ -859,7 +872,11 @@ class CameraEngine(
         val delta=t.schedule!![index]
         val comp=compensation(b,delta)
         if(t.lastComp==comp) {
-            submitStills(b,index..index,delta)
+            // Submit identical-exposure requests directly to the hardware queue. Cap a chunk at
+            // two and keep night capture sequential so that cancelling leaves little work in flight.
+            val next=index+1
+            val last=if (!t.options.night && next<b.n && t.schedule!![next]==delta) next else index
+            submitStills(b,index..last,delta)
         } else {
             // AE compensation needs several preview frames on LIMITED cameras. Use measured
             // exposure in the final still, even if AE reports convergence early or times out.
@@ -943,14 +960,13 @@ class CameraEngine(
                 val originals=b.originals.filterNotNull()
                 val photo=if (b.crop<=1.00001f) originals.first() else
                     store.crop(originals.first(),"Lens-${b.key}-${b.zoom}x-digital.jpg",b.crop,b.zoom,b.lens)
-                if (b.sidecar) runCatching { store.writeSidecar(b.key,b.dateTaken,b.lens,b.zoom,b.crop,originals,photo) }
-                    .onFailure { Log.w("A55Camera","Capture saved but sidecar export failed",it) }
                 val frames=if(temporal!=null && !temporal.cancelled) temporal.frames.values.toList() else emptyList()
                 val source=when {
                     temporal?.cancelled==true -> "cancelled · originals retained"
                     temporal?.fallback?.isNotEmpty()==true -> temporal.fallback
                     frames.isNotEmpty() -> "YUV_420_888 ${frames.first().width}×${frames.first().height}"
                     b.requestedPlan -> "single JPEG fallback (stream, motion or thermal constraint)"
+                    b.halZslRequested -> "camera JPEG · HAL ZSL requested"
                     else -> "camera JPEG"
                 }
                 val interval=if(frames.size>1) frames.last().timestampNs-frames.first().timestampNs else 0L
@@ -958,6 +974,9 @@ class CameraEngine(
                 val report="$source · camera ${b.lens.id} · ${originals.size} JPEG / ${frames.size} YUV · " +
                     "measured sensor burst $rate · exposures ns/ISO ${frames.joinToString { "${it.exposureNs}/${it.iso}" }} · " +
                     "acquisition + original storage ${SystemClock.elapsedRealtime()-b.started} ms"
+                if(b.sidecar) runCatching {
+                    store.writeSidecar(b.key,b.dateTaken,b.lens,b.zoom,b.crop,originals,photo,frames=frames,diagnostics=report)
+                }.onFailure { Log.w("A55Camera","Capture saved but sidecar export failed",it) }
                 lastAcquisition=report
                 Log.i("LumaAcquisition",report)
                 val bundle=CaptureBundle(originals,photo,b.crop,b.zoom,b.lens.id,b.key,frames,b.jpegOrientation,

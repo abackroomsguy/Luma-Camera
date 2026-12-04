@@ -1,0 +1,78 @@
+--------- beginning of main
+12-05 00:09:23.140  8525  8545 I A55Camera: session id=2 device=2 jpeg=4000x3000 preview=1920x1440 zoom=1.0
+12-05 00:09:23.758  8525  8545 I A55Camera: Ultrawide · ID 2
+12-05 00:09:23.767  8525  8525 I LumaAcquireTest: status=Ultrawide · ID 2
+12-05 00:09:25.268  8525  8525 I LumaAcquireTest: BEFORE index=0 camera=2 nativeFps=26.424679 renderFps=28.032011 ANGLE ((Samsung Xclipse 530) on Vulkan 1.3.304) · OpenGL ES 3.2 Driver version: 25.1.128 git hash: 997f83ff6674
+12-05 00:09:25.277  8525  8545 I A55Camera: Acquiring reference · YUV
+12-05 00:09:25.278  8525  8525 I LumaAcquireTest: status=Acquiring reference · YUV
+12-05 00:09:25.609  8525  8545 I A55Camera: Still result id=2 focal=1.74 mm
+12-05 00:09:26.395  8525  8545 I A55Camera: Acquiring 2/3 · YUV
+12-05 00:09:26.395  8525  8525 I LumaAcquireTest: status=Acquiring 2/3 · YUV
+12-05 00:09:27.502  8525  8545 I A55Camera: Acquiring 3/3 · YUV
+12-05 00:09:27.503  8525  8525 I LumaAcquireTest: status=Acquiring 3/3 · YUV
+12-05 00:09:28.182  8525  8947 I LumaAcquisition: YUV_420_888 1920×1440 · camera 2 · 3 JPEG / 3 YUV · measured sensor burst 0.90 fps · exposures ns/ISO 40000000/316, 30000000/149, 40000000/365 · acquisition + original storage 2908 ms
+12-05 00:09:28.184  8525  8545 I A55Camera: Saved 3 originals
+12-05 00:09:28.184  8525  8545 I A55Camera: capture id=2 logical=2 verified=true zoom=1.0 crop=1.6666665 frames=3 size=4000x3000 durationMs=2914
+12-05 00:09:28.185  8525  8525 I LumaAcquireTest: status=Saved 3 originals
+12-05 00:09:28.189  8525  8525 I LumaAcquireTest: CASE index=0 zoom=1.0 elapsedMs=2921 firstSavedMs=345 dataspace=146931712 full=4000x3000 cancelled=false YUV_420_888 1920×1440 · camera 2 · 3 JPEG / 3 YUV · measured sensor burst 0.90 fps · exposures ns/ISO 40000000/316, 30000000/149, 40000000/365 · acquisition + original storage 2908 ms
+12-05 00:09:28.193  8525  8545 I A55Camera: Switching lenses
+12-05 00:09:28.199  8525  8525 I LumaAcquireTest: status=Switching lenses
+12-05 00:09:28.543  8525  8545 I A55Camera: session id=0 device=0 jpeg=4080x3060 preview=1920x1440 zoom=2.0
+12-05 00:09:29.435  8525  8545 I A55Camera: First rendered frame pin=0 elapsedMs=1241
+12-05 00:09:29.435  8525  8545 I A55Camera: Main · ID 0
+12-05 00:09:29.448  8525  8525 I LumaAcquireTest: status=Main · ID 0
+12-05 00:09:30.948  8525  8525 I LumaAcquireTest: BEFORE index=1 camera=0 nativeFps=29.993553 renderFps=31.369516 ANGLE ((Samsung Xclipse 530) on Vulkan 1.3.304) · OpenGL ES 3.2 Driver version: 25.1.128 git hash: 997f83ff6674
+12-05 00:09:30.957  8525  8545 I A55Camera: Acquiring reference · YUV
+12-05 00:09:30.958  8525  8525 I LumaAcquireTest: status=Acquiring reference · YUV
+12-05 00:09:31.228  8525  8545 I A55Camera: Still result id=0 focal=5.54 mm
+12-05 00:09:31.232  8525  8545 I A55Camera: Acquiring 2/5 · YUV
+12-05 00:09:31.232  8525  8525 I LumaAcquireTest: status=Acquiring 2/5 · YUV
+12-05 00:09:31.495  8525  8545 I A55Camera: Acquiring 3/5 · YUV
+12-05 00:09:31.498  8525  8525 I LumaAcquireTest: status=Acquiring 3/5 · YUV
+12-05 00:09:32.496  8525  8545 I A55Camera: Acquiring 4/5 · YUV
+12-05 00:09:32.497  8525  8525 I LumaAcquireTest: status=Acquiring 4/5 · YUV
+12-05 00:09:32.768  8525  8545 I A55Camera: Acquiring 5/5 · YUV
+12-05 00:09:32.768  8525  8525 I LumaAcquireTest: status=Acquiring 5/5 · YUV
+12-05 00:09:33.346  8525  8947 I LumaAcquisition: YUV_420_888 1920×1440 · camera 0 · 5 JPEG / 5 YUV · measured sensor burst 2.21 fps · exposures ns/ISO 30000000/399, 30000000/399, 30000000/399, 20000000/218, 20000000/218 · acquisition + original storage 2394 ms
+12-05 00:09:33.347  8525  8545 I A55Camera: Saved 5 originals
+12-05 00:09:33.347  8525  8525 I LumaAcquireTest: status=Saved 5 originals
+12-05 00:09:33.347  8525  8545 I A55Camera: capture id=0 logical=0 verified=true zoom=2.0 crop=1.9069107 frames=5 size=4080x3060 durationMs=2398
+12-05 00:09:33.350  8525  8525 I LumaAcquireTest: CASE index=1 zoom=2.0 elapsedMs=2402 firstSavedMs=284 dataspace=146931712 full=4080x3060 cancelled=false YUV_420_888 1920×1440 · camera 0 · 5 JPEG / 5 YUV · measured sensor burst 2.21 fps · exposures ns/ISO 30000000/399, 30000000/399, 30000000/399, 20000000/218, 20000000/218 · acquisition + original storage 2394 ms
+12-05 00:09:33.954  8525  8525 I LumaAcquireTest: BEFORE index=2 camera=0 nativeFps=28.333424 renderFps=28.156338 ANGLE ((Samsung Xclipse 530) on Vulkan 1.3.304) · OpenGL ES 3.2 Driver version: 25.1.128 git hash: 997f83ff6674
+12-05 00:09:33.959  8525  8545 I A55Camera: Capturing 1 frame
+12-05 00:09:33.959  8525  8525 I LumaAcquireTest: status=Capturing 1 frame
+12-05 00:09:34.237  8525  8545 I A55Camera: Still result id=0 focal=5.54 mm
+12-05 00:09:34.531  8525  8947 I LumaAcquisition: single JPEG fallback (stream, motion or thermal constraint) · camera 0 · 1 JPEG / 0 YUV · measured sensor burst unmeasured · exposures ns/ISO  · acquisition + original storage 576 ms
+12-05 00:09:34.532  8525  8545 I A55Camera: Saved 1 original
+12-05 00:09:34.532  8525  8525 I LumaAcquireTest: status=Saved 1 original
+12-05 00:09:34.532  8525  8545 I A55Camera: capture id=0 logical=0 verified=true zoom=2.0 crop=1.9069107 frames=1 size=4080x3060 durationMs=577
+12-05 00:09:34.533  8525  8525 I LumaAcquireTest: CASE index=2 zoom=2.0 elapsedMs=579 firstSavedMs=285 dataspace=null full=4080x3060 cancelled=false single JPEG fallback (stream, motion or thermal constraint) · camera 0 · 1 JPEG / 0 YUV · measured sensor burst unmeasured · exposures ns/ISO  · acquisition + original storage 576 ms
+12-05 00:09:35.134  8525  8525 I LumaAcquireTest: BEFORE index=3 camera=0 nativeFps=28.994781 renderFps=29.084988 ANGLE ((Samsung Xclipse 530) on Vulkan 1.3.304) · OpenGL ES 3.2 Driver version: 25.1.128 git hash: 997f83ff6674
+12-05 00:09:35.142  8525  8545 I A55Camera: Acquiring reference · YUV
+12-05 00:09:35.143  8525  8525 I LumaAcquireTest: status=Acquiring reference · YUV
+12-05 00:09:35.402  8525  8545 I A55Camera: Still result id=0 focal=5.54 mm
+12-05 00:09:35.405  8525  8545 I A55Camera: Acquiring 2/5 · YUV
+12-05 00:09:35.406  8525  8525 I LumaAcquireTest: status=Acquiring 2/5 · YUV
+12-05 00:09:35.407  8525  8545 I A55Camera: Cancelling burst · keeping captured originals
+12-05 00:09:35.407  8525  8525 I LumaAcquireTest: status=Cancelling burst · keeping captured originals
+12-05 00:09:35.965  8525  8947 I LumaAcquisition: cancelled · originals retained · camera 0 · 2 JPEG / 0 YUV · measured sensor burst unmeasured · exposures ns/ISO  · acquisition + original storage 830 ms
+12-05 00:09:35.965  8525  8545 I A55Camera: Saved 2 originals
+12-05 00:09:35.965  8525  8525 I LumaAcquireTest: status=Saved 2 originals
+12-05 00:09:35.966  8525  8545 I A55Camera: capture id=0 logical=0 verified=true zoom=2.0 crop=1.9069107 frames=2 size=4080x3060 durationMs=831
+12-05 00:09:35.967  8525  8525 I LumaAcquireTest: CASE index=3 zoom=2.0 elapsedMs=833 firstSavedMs=271 dataspace=null full=4080x3060 cancelled=true cancelled · originals retained · camera 0 · 2 JPEG / 0 YUV · measured sensor burst unmeasured · exposures ns/ISO  · acquisition + original storage 830 ms
+12-05 00:09:36.316  8525  8545 I A55Camera: Switching lenses
+12-05 00:09:36.316  8525  8525 I LumaAcquireTest: status=Switching lenses
+12-05 00:09:36.569  8525  8545 I A55Camera: session id=2 device=2 jpeg=4000x3000 preview=1920x1440 zoom=1.99
+12-05 00:09:37.001  8525  8545 I A55Camera: First rendered frame pin=2 elapsedMs=685
+12-05 00:09:37.002  8525  8545 I A55Camera: Ultrawide · ID 2
+12-05 00:09:37.014  8525  8525 I LumaAcquireTest: status=Ultrawide · ID 2
+12-05 00:09:38.514  8525  8525 I LumaAcquireTest: BEFORE index=4 camera=2 nativeFps=26.424326 renderFps=26.662405 ANGLE ((Samsung Xclipse 530) on Vulkan 1.3.304) · OpenGL ES 3.2 Driver version: 25.1.128 git hash: 997f83ff6674
+12-05 00:09:38.519  8525  8545 I A55Camera: Capturing 1 frame
+12-05 00:09:38.519  8525  8525 I LumaAcquireTest: status=Capturing 1 frame
+12-05 00:09:38.853  8525  8545 I A55Camera: Still result id=2 focal=1.74 mm
+12-05 00:09:39.121  8525  8947 I LumaAcquisition: camera JPEG · camera 2 · 1 JPEG / 0 YUV · measured sensor burst unmeasured · exposures ns/ISO  · acquisition + original storage 606 ms
+12-05 00:09:39.121  8525  8545 I A55Camera: Saved 1 original
+12-05 00:09:39.121  8525  8525 I LumaAcquireTest: status=Saved 1 original
+12-05 00:09:39.121  8525  8545 I A55Camera: capture id=2 logical=2 verified=true zoom=1.99 crop=3.3166666 frames=1 size=4000x3000 durationMs=606
+12-05 00:09:39.123  8525  8525 I LumaAcquireTest: CASE index=4 zoom=1.99 elapsedMs=609 firstSavedMs=343 dataspace=null full=4000x3000 cancelled=false camera JPEG · camera 2 · 1 JPEG / 0 YUV · measured sensor burst unmeasured · exposures ns/ISO  · acquisition + original storage 606 ms
+12-05 00:09:39.126  8525  8525 I LumaAcquireTest: PASS acquisition, cancellation, fallback and backwards lens routing

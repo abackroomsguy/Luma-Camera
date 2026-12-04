@@ -23,6 +23,8 @@ internal class Lens(val id: String, val c: C) {
     val raw = if (C.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps)
         streams.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { area(it) } else null
     val manual = C.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps
+    val halZsl = android.hardware.camera2.CaptureRequest.CONTROL_ENABLE_ZSL in c.availableCaptureRequestKeys &&
+        (C.REQUEST_AVAILABLE_CAPABILITIES_PRIVATE_REPROCESSING in caps || C.REQUEST_AVAILABLE_CAPABILITIES_YUV_REPROCESSING in caps)
     val preview: Size? = jpeg?.let { best ->
         val available = streams.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
         val preview = available.filter { it.width <= 1920 && it.height <= 1440 }.ifEmpty { available }
@@ -34,14 +36,21 @@ internal class Lens(val id: String, val c: C) {
         (preview.width.toFloat() / preview.height * sensor.height / sensor.width).coerceAtMost(1f) else 1f
     val previewHeightFraction = if (sensor != null && preview != null)
         (preview.height.toFloat() / preview.width * sensor.width / sensor.height).coerceAtMost(1f) else 1f
-    val computationalSize: Size? = jpeg?.let { full ->
+    val computationalSizes: List<Size> = jpeg?.let { full ->
         val ratio=full.width.toDouble()/full.height
-        // Match the still's sensor field and bound the simultaneous preview-class stream.
-        streams.getOutputSizes(ImageFormat.YUV_420_888).orEmpty().filter {
-            it.width in 480..1920 && it.height<=1440 && it.width%2==0 && it.height%2==0 &&
-                abs(it.width.toDouble()/it.height/ratio-1.0)<.025
-        }.maxByOrNull { area(it) }
-    }
+        val compatible=streams.getOutputSizes(ImageFormat.YUV_420_888).orEmpty().filter {
+            it.width>=480 && it.width%2==0 && it.height%2==0 && abs(it.width.toDouble()/it.height/ratio-1.0)<.025
+        }
+        val fast=android.os.Build.VERSION.MEDIA_PERFORMANCE_CLASS>=34 &&
+            c.get(C.INFO_SUPPORTED_HARDWARE_LEVEL) in listOf(C.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,C.INFO_SUPPORTED_HARDWARE_LEVEL_3) &&
+            Runtime.getRuntime().maxMemory()>=256L*1024*1024
+        val larger=if(fast) compatible.filter {
+            area(it)<=4_194_304L && streams.getOutputMinFrameDuration(ImageFormat.YUV_420_888,it) in 1..33_400_000L
+        }.maxByOrNull(::area) else null
+        val bounded=compatible.filter { it.width<=1920 && it.height<=1440 }.maxByOrNull(::area)
+        val smaller=compatible.filter { it.width<=1280 && it.height<=960 }.maxByOrNull(::area)
+        listOfNotNull(larger,bounded,smaller).distinct()
+    }.orEmpty()
     val previewFps = preview?.let { size ->
         val duration = streams.getOutputMinFrameDuration(SurfaceTexture::class.java, size)
         val limit = if (duration > 0) (1e9 / duration).toInt() else 30
@@ -68,7 +77,7 @@ internal class Lens(val id: String, val c: C) {
         appendLine("Dynamic range profiles $dynamicRange · high-speed video ${streams.highSpeedVideoSizes.joinToString { size ->
             "$size ${streams.getHighSpeedVideoFpsRangesFor(size).joinToString()}"
         }}")
-        appendLine("Computational YUV candidate $computationalSize · JPEG dimensions remain $jpeg")
+        appendLine("Computational YUV candidates in retry order $computationalSizes · JPEG dimensions remain $jpeg")
         appendLine("Maximum exposure frame duration ns ${c.get(C.SENSOR_INFO_MAX_FRAME_DURATION)} · maximum analog ISO ${c.get(C.SENSOR_MAX_ANALOG_SENSITIVITY)}")
         for ((tag,fmt) in listOf("RAW_SENSOR" to ImageFormat.RAW_SENSOR,"RAW10" to ImageFormat.RAW10,"RAW12" to ImageFormat.RAW12,
             "YUV" to ImageFormat.YUV_420_888,"JPEG" to ImageFormat.JPEG)) {
@@ -79,7 +88,7 @@ internal class Lens(val id: String, val c: C) {
             }.ifEmpty { "unavailable" }}")
         }
         appendLine("Burst capture capability ${C.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE in caps} · pipeline max depth ${c.get(C.REQUEST_PIPELINE_MAX_DEPTH)} · hardware sync latency ${c.get(C.SYNC_MAX_LATENCY)}")
-        appendLine("Reprocessing inputs ${streams.inputFormats.contentToString()} · YUV reprocessing ${C.REQUEST_AVAILABLE_CAPABILITIES_YUV_REPROCESSING in caps} · private reprocessing ${C.REQUEST_AVAILABLE_CAPABILITIES_PRIVATE_REPROCESSING in caps}")
+        appendLine("Reprocessing inputs ${streams.inputFormats.contentToString()} · YUV reprocessing ${C.REQUEST_AVAILABLE_CAPABILITIES_YUV_REPROCESSING in caps} · private reprocessing ${C.REQUEST_AVAILABLE_CAPABILITIES_PRIVATE_REPROCESSING in caps} · eligible for still ZSL hint $halZsl")
         appendLine("ISP noise reduction ${c.get(C.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)?.contentToString()} · edge ${c.get(C.EDGE_AVAILABLE_EDGE_MODES)?.contentToString()} · hot-pixel ${c.get(C.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES)?.contentToString()}")
         appendLine("ISP tonemap modes ${c.get(C.TONEMAP_AVAILABLE_TONE_MAP_MODES)?.contentToString()} · shading ${c.get(C.SHADING_AVAILABLE_MODES)?.contentToString()} · shading map modes ${c.get(C.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES)?.contentToString()}")
         appendLine("Lens intrinsics ${c.get(C.LENS_INTRINSIC_CALIBRATION)?.contentToString()} · distortion coefficients ${c.get(C.LENS_DISTORTION)?.contentToString()}")
@@ -110,7 +119,7 @@ internal class LensInventory(private val manager: CameraManager) {
     }.sortedBy { it.horizontalPower }
     val main = logical?.let { parent ->
         physical.minByOrNull { abs(it.horizontalPower/parent.horizontalPower-1f) }
-    } ?: direct.maxByOrNull { it.jpeg!!.width.toLong() * it.jpeg.height }
+    } ?: direct.maxByOrNull { it.jpeg!!.width.toLong() * it.jpeg.height } ?: logical ?: rear.firstOrNull()
     val ultra = (if (logical!=null) physical.firstOrNull() else direct.minByOrNull { it.horizontalPower })
         ?.takeIf { main != null && it.horizontalPower < main.horizontalPower * 0.8f }
     val tele = if (logical!=null) physical.lastOrNull()?.takeIf {

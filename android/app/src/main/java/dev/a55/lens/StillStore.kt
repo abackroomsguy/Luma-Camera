@@ -56,7 +56,8 @@ internal class StillStore(private val context: Context, private val captureDirec
     }
 
     fun writeSidecar(key: String, dateTaken: Long, lens: Lens, zoom: Float, factor: Float,
-                     originals: List<Uri>, displayed: Uri, nativeZoom: Float = 1f) {
+                     originals: List<Uri>, displayed: Uri, nativeZoom: Float = 1f,
+                     frames:List<ComputationalFrame> = emptyList(), diagnostics:String="") {
         val first = originals.first()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val exif = requireNotNull(media.openInputStream(first)).use { ExifInterface(it) }
@@ -76,6 +77,13 @@ internal class StillStore(private val context: Context, private val captureDirec
                 JSONArray(listOf(it.width,it.height))
             } ?: JSONObject.NULL)
             .put("original_uris",JSONArray(originals.map(Uri::toString))).put("display_uri",displayed.toString())
+        if(diagnostics.isNotEmpty()) data.put("acquisition",diagnostics)
+        if(frames.isNotEmpty()) data.put("yuv_frames",JSONArray(frames.map { frame ->
+            JSONObject().put("format","YUV_420_888").put("width",frame.width).put("height",frame.height)
+                .put("dataspace",frame.dataSpace).put("sensor_timestamp_ns",frame.timestampNs)
+                .put("exposure_ns",frame.exposureNs).put("iso",frame.iso).put("ae_compensation_steps",frame.compensation)
+        }))
+        captureDirectory?.let { File(it,"Lens-$key.json").writeText(data.toString(2)); return }
         val pending = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME,"Lens-$key.json")
             put(MediaStore.MediaColumns.MIME_TYPE,"application/json")
