@@ -1,0 +1,56 @@
+--------- beginning of main
+12-04 21:34:25.462 10623 10684 I A55Camera: session id=2 jpeg=4000x3000 preview=1920x1440 zoom=0.6
+12-04 21:34:26.221 10623 10684 I A55Camera: Ultrawide · ID 2
+12-04 21:34:26.228 10623 10623 I A55Probe: status=Ultrawide · ID 2
+12-04 21:34:27.449 10623 10623 I A55Probe: preview zoom=0.6 fps=16.649876 nav=null equivalent=13.443556 snapshot=240x320 lum=-16645630
+12-04 21:34:27.629 10623 10684 I A55Camera: Capturing 1 frame
+12-04 21:34:27.630 10623 10623 I A55Probe: status=Capturing 1 frame
+12-04 21:34:28.684 10623 10684 I A55Camera: Saved 1 original
+12-04 21:34:28.684 10623 10684 I A55Camera: capture id=2 zoom=0.6 crop=1.0 frames=1 size=4000x3000 durationMs=1076
+12-04 21:34:28.684 10623 10623 I A55Probe: status=Saved 1 original
+12-04 21:34:28.684 10623 10623 I A55Probe: result zoom=0.6 id=2 crop=1.0 originals=1 output=content://media/external/images/media/35354
+12-04 21:34:30.931 10623 10623 I A55Probe: preview zoom=1.0 fps=22.728079 nav=null equivalent=22.405924 snapshot=240x320 lum=-3354166
+12-04 21:34:31.084 10623 10684 I A55Camera: Capturing 1 frame
+12-04 21:34:31.084 10623 10623 I A55Probe: status=Capturing 1 frame
+12-04 21:34:32.134 10623 10684 I A55Camera: Saved 1 original
+12-04 21:34:32.134 10623 10684 I A55Camera: capture id=2 zoom=1.0 crop=1.6666665 frames=1 size=4000x3000 durationMs=1052
+12-04 21:34:32.141 10623 10623 I A55Probe: status=Saved 1 original
+12-04 21:34:32.141 10623 10623 I A55Probe: result zoom=1.0 id=2 crop=1.6666665 originals=1 output=content://media/external/images/media/35356
+12-04 21:34:34.345 10623 10623 I A55Probe: preview zoom=9.99 fps=24.94807 nav=160 equivalent=223.83517 snapshot=240x320 lum=-13553352
+12-04 21:34:34.510 10623 10684 I A55Camera: Capturing 3 frames
+12-04 21:34:34.525 10623 10623 I A55Probe: status=Capturing 3 frames
+12-04 21:34:35.242 10623 10684 I A55Camera: Saved 3 originals
+12-04 21:34:35.243 10623 10684 I A55Camera: capture id=2 zoom=9.99 crop=16.649998 frames=3 size=4000x3000 durationMs=736
+12-04 21:34:35.243 10623 10623 I A55Probe: status=Saved 3 originals
+12-04 21:34:35.243 10623 10623 I A55Probe: result zoom=9.99 id=2 crop=16.649998 originals=3 output=content://media/external/images/media/35360
+12-04 21:34:35.659 10623 10684 I A55Camera: session id=0 jpeg=4080x3060 preview=1920x1440 zoom=10.0
+12-04 21:34:36.273 10623 10684 I A55Camera: Main · ID 0
+12-04 21:34:36.281 10623 10623 I A55Probe: status=Main · ID 0
+12-04 21:34:37.445 10623 10623 I A55Probe: preview zoom=10.0 fps=29.994535 nav=160 equivalent=224.05927 snapshot=240x320 lum=-11251628
+12-04 21:34:37.602 10623 10684 I A55Camera: Capturing 1 frame
+12-04 21:34:37.602 10623 10623 I A55Probe: status=Capturing 1 frame
+12-04 21:34:38.428 10623 10684 I A55Camera: Saved 1 original
+12-04 21:34:38.428 10623 10684 I A55Camera: capture id=0 zoom=10.0 crop=9.534554 frames=1 size=4080x3060 durationMs=830
+12-04 21:34:38.431 10623 10623 I A55Probe: status=Saved 1 original
+12-04 21:34:38.431 10623 10623 I A55Probe: result zoom=10.0 id=0 crop=9.534554 originals=1 output=content://media/external/images/media/35362
+12-04 21:34:40.637 10623 10623 I A55Probe: preview zoom=100.0 fps=29.994532 nav=160 equivalent=2240.5925 snapshot=240x320 lum=-4146511
+12-04 21:34:40.799 10623 10684 I A55Camera: Capturing 1 frame
+12-04 21:34:40.799 10623 10623 I A55Probe: status=Capturing 1 frame
+12-04 21:34:41.389 10623 10684 I A55Camera: Saved 1 original
+12-04 21:34:41.389 10623 10684 I A55Camera: capture id=0 zoom=100.0 crop=95.345535 frames=1 size=4080x3060 durationMs=591
+12-04 21:34:41.396 10623 10623 I A55Probe: status=Saved 1 original
+12-04 21:34:41.396 10623 10623 I A55Probe: result zoom=100.0 id=0 crop=95.345535 originals=1 output=content://media/external/images/media/35364
+12-04 21:34:41.730 10623 10684 I A55Camera: session id=2 jpeg=4000x3000 preview=1920x1440 zoom=0.6
+12-04 21:34:42.195 10623 10684 I A55Camera: Ultrawide · ID 2
+12-04 21:34:42.213 10623 10623 I A55Probe: status=Ultrawide · ID 2
+12-04 21:34:43.599 10623 10623 I A55Probe: preview zoom=0.6 fps=26.424519 nav=null equivalent=13.443556 snapshot=240x320 lum=-15724783
+12-04 21:34:43.765 10623 10684 I A55Camera: Capturing 1 frame
+12-04 21:34:43.765 10623 10623 I A55Probe: status=Capturing 1 frame
+12-04 21:34:44.110 10623 10684 I A55Camera: Saved 1 original
+12-04 21:34:44.111 10623 10684 I A55Camera: capture id=2 zoom=0.6 crop=1.0 frames=1 size=4000x3000 durationMs=349
+12-04 21:34:44.112 10623 10623 I A55Probe: status=Saved 1 original
+12-04 21:34:44.112 10623 10623 I A55Probe: result zoom=0.6 id=2 crop=1.0 originals=1 output=content://media/external/images/media/35365
+12-04 21:34:45.061 10623 10684 I A55Camera: session id=2 jpeg=4000x3000 preview=1920x1440 zoom=0.6
+12-04 21:34:45.499 10623 10684 I A55Camera: Ultrawide · ID 2
+12-04 21:34:45.503 10623 10623 I A55Probe: status=Ultrawide · ID 2
+12-04 21:34:47.413 10623 10623 I A55Probe: RESUME fps=26.424355

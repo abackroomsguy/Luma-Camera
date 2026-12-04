@@ -1,0 +1,493 @@
+package dev.a55.lens
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.*
+import android.hardware.camera2.CameraCharacteristics as C
+import android.hardware.camera2.CaptureRequest as R
+import android.hardware.camera2.params.MeteringRectangle
+import android.media.Image
+import android.media.ImageReader
+import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.OrientationEventListener
+import android.view.Surface
+import android.view.TextureView
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
+import kotlin.math.*
+
+class CameraEngine(
+    private val context: Context,
+    private val preview: TextureView,
+    private val onStatus: (String) -> Unit,
+    private val onCapture: (CaptureBundle) -> Unit
+) : TextureView.SurfaceTextureListener {
+    private val manager = context.getSystemService(CameraManager::class.java)
+    private val worker = HandlerThread("Camera2 + GLES").apply { start() }
+    private val camera = Handler(worker.looper)
+    private val ui = Handler(Looper.getMainLooper())
+    private val writer = Executors.newSingleThreadExecutor()
+    private val store = StillStore(context)
+    @Volatile private var inventory: LensInventory? = null
+    @Volatile private var desiredZoom = 0.6f
+    @Volatile private var lens: Lens? = null
+    @Volatile private var renderer: LensRenderer? = null
+    @Volatile private var shutterNs: Long? = null
+    @Volatile private var sensitivity: Int? = null
+    @Volatile private var released = false
+    @Volatile private var captureRotation = OrientationEventListener.ORIENTATION_UNKNOWN
+    private val orientationSensor = object : OrientationEventListener(context) {
+        override fun onOrientationChanged(degrees: Int) {
+            if (degrees == ORIENTATION_UNKNOWN) return
+            val rounded = ((degrees + 45) / 90 * 90) % 360
+            // Hysteresis keeps JPEG orientation stable near a diagonal.
+            val distance = abs((degrees - captureRotation + 540) % 360 - 180)
+            if (captureRotation == ORIENTATION_UNKNOWN || distance >= 50) captureRotation = rounded
+        }
+    }
+    private var running = false
+    private var target: SurfaceTexture? = null
+    private var width = 1
+    private var height = 1
+    private var display = 0
+    private var opening = false
+    private var closing = false
+    private var device: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var surface: Surface? = null
+    private var jpeg: ImageReader? = null
+    private var rawReader: ImageReader? = null
+    private var allowRaw = true
+    private var announce = false
+    private var generation = 0
+    private var ev = 0
+    private var torch = false
+    private var iso: Int? = null
+    private var time: Long? = null
+    private var wb = R.CONTROL_AWB_MODE_AUTO
+    private var focusDpt: Float? = null
+    private var focusArea: MeteringRectangle? = null
+    private var focusEpoch = 0
+    private var series: Series? = null
+    private var rawImage: Image? = null
+    private var rawResult: TotalCaptureResult? = null
+    private var activeZoom = 0.6f
+
+    private class Series(val n:Int,val raw:Boolean,val lens:Lens,val zoom:Float,val crop:Float,val jpegOrientation:Int) {
+        val key = "${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(6)}"
+        var next = 0
+        val originals = arrayOfNulls<Uri>(n)
+        var rawDone = !raw
+        var finishing = false
+        val started = SystemClock.elapsedRealtime()
+    }
+
+    init { preview.surfaceTextureListener = this }
+
+    private fun status(message: String) {
+        Log.i("A55Camera", message)
+        ui.post { if (!released) onStatus(message) }
+    }
+    private fun post(action: ()->Unit) { if (!released) camera.post {
+        if (!released) try { action() } catch (e: Exception) { status("Camera: ${e.message}") }
+    } }
+
+    fun start() {
+        if (orientationSensor.canDetectOrientation()) orientationSensor.enable()
+        val st = preview.surfaceTexture
+        val w = preview.width; val h = preview.height; val d = displayDegrees()
+        post {
+            running = true
+            inventory = LensInventory(manager)
+            File(context.filesDir, "camera2-diagnostics.txt").writeText(inventory!!.report())
+            if (st != null) attach(st,w,h,d)
+            reconcile()
+        }
+    }
+
+    fun stop() {
+        orientationSensor.disable()
+        post { running = false; closeCamera() }
+    }
+
+    fun release() {
+        if (released) return
+        released = true
+        orientationSensor.disable()
+        camera.post {
+            running = false; closeCamera()
+            renderer?.close(); renderer = null
+            writer.shutdown()
+            worker.quitSafely()
+        }
+    }
+
+    private fun displayDegrees(): Int = (preview.display?.rotation ?: Surface.ROTATION_0) * 90
+    override fun onSurfaceTextureAvailable(st:SurfaceTexture,w:Int,h:Int) {
+        val d = displayDegrees()
+        post { attach(st,w,h,d); reconcile() }
+    }
+
+    private fun attach(st:SurfaceTexture,w:Int,h:Int,d:Int) {
+        if (target !== st) {
+            closeCamera()
+            renderer?.close()
+            target = st
+            renderer = LensRenderer(st,camera) {
+                if (announce && session!=null) {
+                    announce = false
+                    lens?.let { status("${if (it.id==inventory?.ultra?.id) "Ultrawide" else "Main"} · ID ${it.id}") }
+                }
+            }
+        }
+        width=w; height=h; display=d
+        renderer?.resize(w,h,d)
+    }
+
+    override fun onSurfaceTextureSizeChanged(st:SurfaceTexture,w:Int,h:Int) {
+        val d = displayDegrees()
+        post { width=w; height=h; display=d; renderer?.resize(w,h,d) }
+    }
+    override fun onSurfaceTextureUpdated(st:SurfaceTexture) {
+        val d = displayDegrees()
+        if (d!=display) post { display=d; renderer?.resize(width,height,d) }
+    }
+    override fun onSurfaceTextureDestroyed(st:SurfaceTexture): Boolean {
+        if (released) return true
+        // Let the render thread retire its EGL surface before releasing the texture.
+        camera.post {
+            if (target === st) {
+                closeCamera(); renderer?.close(); renderer=null; target=null
+            }
+            st.release()
+        }
+        return false
+    }
+
+    fun setZoom(value: Float) {
+        if (!value.isFinite()) return
+        desiredZoom = value.coerceIn(0.6f,100f)
+        post { reconcile() }
+    }
+
+    private fun selected() = inventory?.route(desiredZoom)
+    fun fieldEquivalentMm():Float = selected()?.let { it.equivalent * (inventory?.crop(desiredZoom,it) ?: 1f) } ?: 0f
+    fun exposureRange():IntRange = selected()?.c?.get(C.CONTROL_AE_COMPENSATION_RANGE)?.let { it.lower..it.upper } ?: 0..0
+    fun exposureStep():Float = selected()?.c?.get(C.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
+    fun isoRange():IntRange? = selected()?.takeIf { it.manual }?.c?.get(C.SENSOR_INFO_SENSITIVITY_RANGE)?.let { it.lower..it.upper }
+    fun timeRange():LongRange? = selected()?.takeIf { it.manual }?.c?.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let { it.lower..it.upper }
+    fun hasFlash():Boolean = selected()?.c?.get(C.FLASH_INFO_AVAILABLE) == true
+    fun hasRaw():Boolean = selected()?.raw != null && allowRaw
+    fun wbModes():IntArray = selected()?.c?.get(C.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf(R.CONTROL_AWB_MODE_AUTO)
+    fun maxFocusDiopters():Float = selected()?.takeIf { R.LENS_FOCUS_DISTANCE in it.c.availableCaptureRequestKeys }?.c?.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+    fun navigationFrame():Bitmap? = renderer?.navigation
+    fun previewFrame(width:Int):Bitmap? {
+        if (!preview.isAvailable || preview.width==0 || width<=0) return null
+        return runCatching { preview.getBitmap(width,(width.toFloat()*preview.height/preview.width).roundToInt().coerceAtLeast(1)) }.getOrNull()
+    }
+    fun cameraFps():Float = renderer?.fps ?: 0f
+    fun diagnostics():String = buildString {
+        appendLine("Active Camera2 ID ${lens?.id ?: "—"} · requested ${desiredZoom}× · 35 mm equivalent framing ${fieldEquivalentMm().roundToInt()} mm")
+        lens?.let { appendLine("Physical ${it.focal} mm · centered digital crop ${inventory?.crop(desiredZoom,it)}× · no physical telephoto") }
+        appendLine("Preview ${cameraFps().roundToInt()} fps · measured ISO ${sensitivity ?: "—"} · exposure ${shutterNs ?: "—"} ns")
+        append(inventory?.report() ?: "Camera characteristics pending")
+    }
+
+    fun setExposure(steps:Int) = post { ev=steps; repeatPreview() }
+    fun setTorch(on:Boolean) = post { torch=on; repeatPreview() }
+    fun setManual(iso:Int?,exposureNs:Long?) = post { this.iso=iso; time=exposureNs; repeatPreview() }
+    fun setWhiteBalance(mode:Int) = post { wb=mode; repeatPreview() }
+    fun setFocusDistance(diopters:Float?) = post { focusDpt=diopters; focusArea=null; repeatPreview() }
+
+    private fun reconcile() {
+        val db=inventory ?: return
+        if (!running || renderer==null || released) return
+        // Drain a burst before changing its stream configuration.
+        if (series != null) return
+        val wanted = selected()
+        if (wanted==null) {
+            closeCamera(); status("Required ${if (usesUltrawide(desiredZoom)) "ultrawide" else "main"} camera unavailable"); return
+        }
+        if (lens?.id != wanted.id && (device!=null || opening)) { closeCamera(); return }
+        activeZoom=desiredZoom
+        renderer?.crop=db.crop(activeZoom,wanted)
+        if (device!=null || opening || closing) return
+        open(wanted)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun open(l:Lens) {
+        opening=true
+        lens=l
+        focusArea=null; allowRaw=true
+        val epoch=++generation
+        try {
+            manager.openCamera(l.id,object:CameraDevice.StateCallback(){
+                override fun onOpened(d:CameraDevice) {
+                    opening=false
+                    if (epoch!=generation || released || !running || target==null || selected()?.id!=l.id) {
+                        closing=true; d.close(); return
+                    }
+                    device=d
+                    try { configure(d,l) } catch (e:Exception) { failed("Session: ${e.message}") }
+                }
+                override fun onClosed(d:CameraDevice) {
+                    closing=false
+                    if (device===d) device=null
+                    if (running && !released) reconcile()
+                }
+                override fun onDisconnected(d:CameraDevice) {
+                    opening=false; d.close()
+                    if (epoch==generation) failed("Camera ${d.id} disconnected")
+                }
+                override fun onError(d:CameraDevice,code:Int) {
+                    opening=false; d.close()
+                    if (epoch==generation) failed("Camera ${d.id} error $code")
+                }
+            },camera)
+        } catch(e:Exception) { opening=false; failed("Open ID ${l.id}: ${e.message}") }
+    }
+
+    private fun failed(reason:String) {
+        running=false
+        closeCamera()
+        status(reason)
+    }
+
+    private fun clearReaders() {
+        session?.close(); session=null
+        rawImage?.close(); rawImage=null; rawResult=null
+        jpeg?.close(); jpeg=null
+        rawReader?.close(); rawReader=null
+        renderer?.disconnect(); surface=null
+    }
+    private fun closeCamera() {
+        generation++
+        if (series!=null) status("Capture interrupted; completed originals are saved")
+        series=null; announce=false
+        clearReaders()
+        device?.let { closing=true; it.close() }
+        device=null
+        // If an open operation is in flight, its callback observes the generation change.
+        lens=null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configure(d:CameraDevice,l:Lens) {
+        val p = renderer!!.connect(l.preview!!,l.orientation)
+        surface=p
+        val size=l.jpeg!!
+        val jpg=ImageReader.newInstance(size.width,size.height,ImageFormat.JPEG,3)
+        jpeg=jpg; jpg.setOnImageAvailableListener({ reader -> consumeJpeg(reader) },camera)
+        val outputs=mutableListOf(p,jpg.surface)
+        if (allowRaw) l.raw?.let { raw ->
+            val ir=ImageReader.newInstance(raw.width,raw.height,ImageFormat.RAW_SENSOR,2)
+            rawReader=ir; outputs.add(ir.surface)
+            ir.setOnImageAvailableListener({ reader ->
+                val image=reader.acquireNextImage() ?: return@setOnImageAvailableListener
+                if (reader!==rawReader || series?.raw!=true || series?.rawDone==true) image.close()
+                else { rawImage?.close(); rawImage=image; saveRaw() }
+            },camera)
+        }
+        val gen=generation
+        d.createCaptureSession(outputs,object:CameraCaptureSession.StateCallback() {
+            override fun onConfigured(s:CameraCaptureSession) {
+                if (gen!=generation || d!==device) { s.close(); return }
+                session=s; announce=true
+                Log.i("A55Camera","session id=${l.id} jpeg=$size preview=${l.preview} zoom=$activeZoom")
+                repeatPreview()
+            }
+            override fun onConfigureFailed(s:CameraCaptureSession) {
+                s.close()
+                if (gen!=generation || d!==device) return
+                if (rawReader!=null) {
+                    allowRaw=false; clearReaders()
+                    try { configure(d,l) } catch (e:Exception) { failed("Camera session: ${e.message}") }
+                } else failed("Camera ${l.id} rejected preview/JPEG combination")
+            }
+        },camera)
+    }
+
+    private fun controls(b:R.Builder,l:Lens) {
+        b.set(R.CONTROL_MODE,R.CONTROL_MODE_AUTO)
+        val manual=l.manual && (iso!=null || time!=null)
+        b.set(R.CONTROL_AE_MODE,if (manual) R.CONTROL_AE_MODE_OFF else R.CONTROL_AE_MODE_ON)
+        if (manual) {
+            l.c.get(C.SENSOR_INFO_SENSITIVITY_RANGE)?.let { b.set(R.SENSOR_SENSITIVITY,it.clamp(iso ?: sensitivity ?: 100)) }
+            l.c.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let { b.set(R.SENSOR_EXPOSURE_TIME,it.clamp(time ?: shutterNs ?: 8_333_333L)) }
+        } else l.c.get(C.CONTROL_AE_COMPENSATION_RANGE)?.let { b.set(R.CONTROL_AE_EXPOSURE_COMPENSATION,it.clamp(ev)) }
+        val wbModes=l.c.get(C.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf()
+        if (wb in wbModes) b.set(R.CONTROL_AWB_MODE,wb)
+        val modes=l.c.get(C.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+        val manualFocus=focusDpt!=null && (l.c.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f)>0 && R.LENS_FOCUS_DISTANCE in l.c.availableCaptureRequestKeys
+        val af=when {
+            manualFocus -> R.CONTROL_AF_MODE_OFF
+            focusArea!=null && R.CONTROL_AF_MODE_AUTO in modes -> R.CONTROL_AF_MODE_AUTO
+            R.CONTROL_AF_MODE_CONTINUOUS_PICTURE in modes -> R.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            else -> modes.firstOrNull() ?: R.CONTROL_AF_MODE_OFF
+        }
+        b.set(R.CONTROL_AF_MODE,af)
+        if (manualFocus) b.set(R.LENS_FOCUS_DISTANCE,focusDpt!!.coerceIn(0f,l.c.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE)!!))
+        focusArea?.let { area ->
+            if ((l.c.get(C.CONTROL_MAX_REGIONS_AE) ?: 0)>0) b.set(R.CONTROL_AE_REGIONS,arrayOf(area))
+            if ((l.c.get(C.CONTROL_MAX_REGIONS_AF) ?: 0)>0) b.set(R.CONTROL_AF_REGIONS,arrayOf(area))
+        }
+        if (l.c.get(C.FLASH_INFO_AVAILABLE)==true) b.set(R.FLASH_MODE,if (torch) R.FLASH_MODE_TORCH else R.FLASH_MODE_OFF)
+        if (R.LENS_OPTICAL_STABILIZATION_MODE_ON in (l.c.get(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()))
+            b.set(R.LENS_OPTICAL_STABILIZATION_MODE,R.LENS_OPTICAL_STABILIZATION_MODE_ON)
+    }
+
+    private val meter=object:CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s:CameraCaptureSession,r:R,result:TotalCaptureResult) {
+            if (s!==session) return
+            shutterNs=result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            sensitivity=result.get(CaptureResult.SENSOR_SENSITIVITY)
+        }
+    }
+    private fun repeatPreview(trigger:Boolean=false) {
+        val d=device ?: return; val s=session ?: return; val l=lens ?: return
+        try {
+            val b=d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            b.addTarget(surface!!); controls(b,l)
+            if (trigger && b.get(R.CONTROL_AF_MODE)==R.CONTROL_AF_MODE_AUTO) {
+                b.set(R.CONTROL_AF_TRIGGER,R.CONTROL_AF_TRIGGER_START)
+                s.capture(b.build(),null,camera)
+                b.set(R.CONTROL_AF_TRIGGER,R.CONTROL_AF_TRIGGER_IDLE)
+            }
+            s.setRepeatingRequest(b.build(),meter,camera)
+        } catch(e:Exception) { status("Preview control: ${e.message}") }
+    }
+
+    fun focus(x:Float,y:Float) = post {
+        val l=lens ?: return@post
+        val a=l.c.get(C.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return@post
+        val z=inventory!!.crop(activeZoom,l)
+        val angle=(l.orientation-display+360)%360
+        val rotated=angle%180!=0
+        val aspect=if (rotated) a.height().toFloat()/a.width() else a.width().toFloat()/a.height()
+        val viewAspect=width.toFloat()/height.coerceAtLeast(1)
+        val u=(x.coerceIn(0f,1f)-0.5f)*min(1f,viewAspect/aspect)/z
+        val v=(y.coerceIn(0f,1f)-0.5f)*min(1f,aspect/viewAspect)/z
+        val uv=when(angle) { 90 -> v to -u; 180 -> -u to -v; 270 -> -v to u; else -> u to v }
+        val rw=max(8,(a.width()*0.1f/z).roundToInt()).coerceAtMost(a.width())
+        val rh=max(8,(a.height()*0.1f/z).roundToInt()).coerceAtMost(a.height())
+        val left=(a.centerX()+uv.first*a.width()-rw/2).roundToInt().coerceIn(a.left,a.right-rw)
+        val top=(a.centerY()+uv.second*a.height()-rh/2).roundToInt().coerceIn(a.top,a.bottom-rh)
+        focusDpt=null
+        focusArea=MeteringRectangle(Rect(left,top,left+rw,top+rh),MeteringRectangle.METERING_WEIGHT_MAX)
+        repeatPreview(true)
+        val epoch=++focusEpoch
+        camera.postDelayed({ if (!released && epoch==focusEpoch) { focusArea=null; repeatPreview() } },3000)
+    }
+
+    fun capture(count:Int=1,raw:Boolean=false) = post {
+        val s=session; val l=lens; val d=device; val reader=jpeg
+        if (s==null || d==null || l==null || reader==null || announce || selected()?.id!=l.id) {
+            status("Camera is switching or unavailable"); return@post
+        }
+        if (series!=null) { status("Capture in progress"); return@post }
+        val rotation = captureRotation.takeUnless { it == OrientationEventListener.ORIENTATION_UNKNOWN } ?: -display
+        val orientation = (l.orientation + rotation + 360) % 360
+        val b=Series(count.coerceIn(1,8),raw && rawReader!=null,l,activeZoom,inventory!!.crop(activeZoom,l),orientation)
+        series=b
+        try {
+            val requests=(0 until b.n).map { i ->
+                d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                    addTarget(reader.surface)
+                    if (b.raw && i==0) addTarget(rawReader!!.surface)
+                    setTag(i); controls(this,l)
+                    set(R.JPEG_ORIENTATION,orientation)
+                    set(R.JPEG_QUALITY,96.toByte())
+                }.build()
+            }
+            s.captureBurst(requests,object:CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(cs:CameraCaptureSession,r:R,res:TotalCaptureResult) {
+                    if (series===b && b.raw && r.tag==0) { rawResult=res; saveRaw() }
+                }
+                override fun onCaptureFailed(cs:CameraCaptureSession,r:R,f:CaptureFailure) {
+                    if (series===b) abortSeries("Capture failed (reason ${f.reason})")
+                }
+                override fun onCaptureSequenceAborted(cs:CameraCaptureSession,id:Int) {
+                    if (series===b) abortSeries("Capture sequence interrupted")
+                }
+            },camera)
+            status("Capturing ${b.n} frame${if(b.n==1) "" else "s"}")
+            camera.postDelayed({ if (series===b && !b.finishing) abortSeries("Capture timed out") },30_000L)
+        } catch(e:Exception) { abortSeries("Capture: ${e.message}") }
+    }
+
+    private fun consumeJpeg(reader:ImageReader) {
+        if (reader!==jpeg) return
+        val image=reader.acquireNextImage() ?: return
+        val b=series
+        if (b==null || b.next>=b.n) { image.close(); return }
+        val bytes=image.use { img ->
+            val buf=img.planes[0].buffer
+            ByteArray(buf.remaining()).also { buf.get(it) }
+        }
+        val index=b.next++
+        writer.execute {
+            try {
+                val uri=store.write("Lens-${b.key}-original-${index+1}.jpg","image/jpeg") { it.write(bytes) }
+                camera.post { if (series===b) { b.originals[index]=uri; finish(b) } }
+            } catch(e:Exception) { camera.post { if (series===b) abortSeries("Save: ${e.message}") } }
+        }
+    }
+
+    private fun saveRaw() {
+        val b=series ?: return
+        val img=rawImage ?: return
+        val res=rawResult ?: return
+        if (res.get(CaptureResult.SENSOR_TIMESTAMP)!=img.timestamp) {
+            rawImage=null; img.close(); abortSeries("RAW frame timestamp mismatch"); return
+        }
+        rawImage=null; rawResult=null
+        // Encode while the reader is owned by this camera thread.
+        try {
+            img.use { frame -> DngCreator(b.lens.c,res).use { creator ->
+                val o = when (b.jpegOrientation) { 90->6; 180->3; 270->8; else->1 }
+                creator.setOrientation(o)
+                store.write("Lens-${b.key}.dng","image/x-adobe-dng") { creator.writeImage(it,frame) }
+            } }
+            b.rawDone=true; finish(b)
+        } catch(e:Exception) { abortSeries("DNG: ${e.message}") }
+    }
+
+    private fun finish(b:Series) {
+        if (b.finishing || !b.rawDone || b.originals.any { it==null }) return
+        b.finishing=true
+        writer.execute {
+            try {
+                val originals=b.originals.filterNotNull()
+                val photo=if (b.crop<=1.00001f) originals.first() else
+                    store.crop(originals.first(),"Lens-${b.key}-${b.zoom}x-digital.jpg",b.crop,b.zoom,b.lens)
+                val bundle=CaptureBundle(originals,photo,b.crop,b.zoom,b.lens.id)
+                camera.post {
+                    if (series===b) { series=null; reconcile() }
+                    status("Saved ${b.n} original${if (b.n==1) "" else "s"}")
+                    Log.i("A55Camera","capture id=${b.lens.id} zoom=${b.zoom} crop=${b.crop} frames=${b.n} size=${b.lens.jpeg} durationMs=${SystemClock.elapsedRealtime()-b.started}")
+                    ui.post { if (!released) onCapture(bundle) }
+                }
+            } catch (e:Exception) { camera.post { if (series===b) abortSeries("Digital photo: ${e.message}") } }
+        }
+    }
+
+    private fun abortSeries(reason:String) {
+        series=null
+        rawImage?.close(); rawImage=null; rawResult=null
+        status(reason)
+        // Retire this reader so a late JPEG cannot enter the next burst.
+        closeCamera()
+        reconcile()
+    }
+}
