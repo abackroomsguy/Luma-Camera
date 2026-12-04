@@ -1,0 +1,63 @@
+{
+  "timestamp": "2026-12-04T21:51:14.370813+00:00",
+  "gpu": "NVIDIA GeForce RTX 5070",
+  "input_size": [
+    385,
+    257
+  ],
+  "output_size": [
+    385,
+    257
+  ],
+  "original_untouched": true,
+  "unselected_pixels_identical": true,
+  "affected_pixels": 58856,
+  "input_pixel_sha256": "bc1cb01ba7e75229f5b9624c54ff542c3f24dd25e44b0d37381a989dc7935b09",
+  "output_pixel_sha256": "d8bc372d94206989960881b7872ef52d811dfb212eae78ac42b212d9a10686a2",
+  "metadata": {
+    "model": "SUPIR",
+    "model_variant": "SUPIR-v0Q_fp16.safetensors",
+    "model_version": "3eef33ec7633122ca23b1e5ef167faa048b5a0845768694d5e8070138ac013ce",
+    "backend_revision": "66c6fd4c0416e0db7b2d86df626ee7fb5b6b0d68",
+    "base_model": "sd_xl_base_1.0_0.9vae.safetensors",
+    "seed": 92,
+    "precision": "fp8_e4m3fn",
+    "sampler": "dpmpp_2m",
+    "steps": 4,
+    "guidance_scale": 5.0,
+    "restoration_strength": 0.65,
+    "fidelity": 4,
+    "tile_size": 512,
+    "tile_overlap": 32,
+    "scale": 1,
+    "positive_prompt": "high-resolution photograph, sharp focus, crisp edges, natural lighting, realistic textures, photorealistic, accurate lettering",
+    "negative_prompt": "blurry, out of focus, illegible text, morphed letters, distorted typography, garbled text, extra characters, watercolor, oil painting, CGI, 3D render, over-sharpened, haloing, artifacts, noise",
+    "regions": [
+      {
+        "context": "color calibration chart",
+        "text_hint": "R50",
+        "feather": 0,
+        "shapes": [
+          {
+            "tool": "rectangle",
+            "points": [
+              [
+                0.05,
+                0.05
+              ],
+              [
+                0.75,
+                0.9
+              ]
+            ]
+          }
+        ],
+        "positive_prompt": "high-resolution photograph, sharp focus, crisp edges, natural lighting, realistic textures, color calibration chart, text reading \"R50\", photorealistic, accurate lettering"
+      }
+    ],
+    "generative": true,
+    "processing_seconds": 39.590710448999744,
+    "peak_vram_bytes": 3456106496,
+    "peak_vram_method": "sampled NVML worker-process allocation"
+  }
+}

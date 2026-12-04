@@ -1,0 +1,130 @@
+{
+  "timestamp": "2026-12-04T21:37:19.625717+00:00",
+  "system": "Linux-7.3.6-arch1-2-x86_64-with-glibc2.44",
+  "pytorch": "2.11.0+cu128",
+  "cuda_toolkit": "12.8",
+  "gpu": "NVIDIA GeForce RTX 5070",
+  "compute_capability": [
+    12,
+    0
+  ],
+  "driver": "620.85.02",
+  "input": [
+    257,
+    193
+  ],
+  "runs": [
+    {
+      "model": "realesrgan",
+      "scale": 2,
+      "output": [
+        514,
+        386
+      ],
+      "cold_seconds": 1.203730547997111,
+      "warm_seconds": [
+        0.07894361199942068,
+        0.06743024699972011,
+        0.0700445039983606
+      ],
+      "warm_median_seconds": 0.0700445039983606,
+      "metadata": {
+        "model": "realesrgan",
+        "model_variant": "RealESRGAN_x2plus.pth",
+        "model_version": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+        "precision": "torch.float16",
+        "scale": 2,
+        "tile_size": 192,
+        "tile_overlap": 24,
+        "vram_budget_gib": 9.0,
+        "peak_vram_bytes": 192937984,
+        "processing_seconds": 0.0700445039983606,
+        "generative": true
+      }
+    },
+    {
+      "model": "realesrgan",
+      "scale": 4,
+      "output": [
+        1028,
+        772
+      ],
+      "cold_seconds": 0.4974165899984655,
+      "warm_seconds": [
+        0.11225498800195055,
+        0.1144015429999854,
+        0.11009948699938832
+      ],
+      "warm_median_seconds": 0.11225498800195055,
+      "metadata": {
+        "model": "realesrgan",
+        "model_variant": "RealESRGAN_x4plus.pth",
+        "model_version": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
+        "precision": "torch.float16",
+        "scale": 4,
+        "tile_size": 192,
+        "tile_overlap": 24,
+        "vram_budget_gib": 9.0,
+        "peak_vram_bytes": 568328192,
+        "processing_seconds": 0.11009948699938832,
+        "generative": true
+      }
+    },
+    {
+      "model": "swinir",
+      "scale": 2,
+      "output": [
+        514,
+        386
+      ],
+      "cold_seconds": 0.508294946001115,
+      "warm_seconds": [
+        0.1977547019996564,
+        0.18292006399860838,
+        0.17443390599873965
+      ],
+      "warm_median_seconds": 0.18292006399860838,
+      "metadata": {
+        "model": "swinir",
+        "model_variant": "002_lightweightSR_DIV2K_s64w8_SwinIR-S_x2.pth",
+        "model_version": "193b229909ca89cd8b55de9c9e7fce146ae759d59dfcd78d8feb9dd1d6fa0fd7",
+        "precision": "torch.float32",
+        "scale": 2,
+        "tile_size": 192,
+        "tile_overlap": 24,
+        "vram_budget_gib": 9.0,
+        "peak_vram_bytes": 358612992,
+        "processing_seconds": 0.17443390599873965,
+        "generative": false
+      }
+    },
+    {
+      "model": "swinir-denoise",
+      "scale": 1,
+      "output": [
+        257,
+        193
+      ],
+      "cold_seconds": 2.6796424509993813,
+      "warm_seconds": [
+        0.36966782699892065,
+        0.36805359800200677,
+        0.3696858000002976
+      ],
+      "warm_median_seconds": 0.36966782699892065,
+      "metadata": {
+        "model": "swinir-denoise",
+        "model_variant": "005_colorDN_DFWB_s128w8_SwinIR-M_noise15.pth",
+        "model_version": "917cd972f7ba80786871add249ad43e4477ce2db59b4ad63e2fa446f7221d013",
+        "precision": "torch.float32",
+        "scale": 1,
+        "tile_size": 192,
+        "tile_overlap": 24,
+        "vram_budget_gib": 9.0,
+        "peak_vram_bytes": 664797184,
+        "processing_seconds": 0.3696858000002976,
+        "generative": false
+      }
+    }
+  ]
+}

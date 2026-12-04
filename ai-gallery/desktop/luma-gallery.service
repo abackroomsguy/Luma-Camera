@@ -1,0 +1,14 @@
+[Unit]
+Description=Luma Gallery desktop restoration
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+Environment=LUMA_HOST=127.0.0.1
+EnvironmentFile=-%h/.config/luma-gallery/service.env
+WorkingDirectory=%h/Projects/a55_cameraNsoftwarehax/ai-gallery/desktop
+ExecStart=%h/Projects/a55_cameraNsoftwarehax/ai-gallery/desktop/start.sh serve --host ${LUMA_HOST}
+Restart=on-failure
+UMask=0077
+[Install]
+WantedBy=default.target
