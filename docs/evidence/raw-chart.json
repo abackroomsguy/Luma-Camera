@@ -1,0 +1,100 @@
+{
+  "fixture": "Noiseless calibrated synthetic Bayer DNG. Linear RGB reference at pixel centers.",
+  "dimensions": [
+    1024,
+    768
+  ],
+  "libraw_version": [
+    0,
+    22,
+    2
+  ],
+  "rawpy_version": "0.28.0",
+  "demosaic": {
+    "LINEAR": {
+      "cold_ms": 24.35,
+      "median_warm_ms": 19.2,
+      "psnr_linear_rgb_db": 33.568,
+      "mae_linear_rgb": 0.006030605640262365
+    },
+    "AHD": {
+      "cold_ms": 34.52,
+      "median_warm_ms": 32.71,
+      "psnr_linear_rgb_db": 45.149,
+      "mae_linear_rgb": 0.0010560082737356424
+    },
+    "DCB": {
+      "cold_ms": 55.24,
+      "median_warm_ms": 51.06,
+      "psnr_linear_rgb_db": 39.401,
+      "mae_linear_rgb": 0.0018480239668861032
+    }
+  },
+  "original_sha256": "992617a483045212aca1116d57a3f2b93bed3af9d081f4cc3784e2994ffae60b",
+  "result": {
+    "noise_measurement": "low-gradient green patches",
+    "noise_sigma_estimate": 0.0,
+    "cfa_denoise": "off",
+    "source_format": "Bayer DNG",
+    "black_level": [
+      64,
+      64,
+      64,
+      64
+    ],
+    "white_level": 4095,
+    "as_shot_wb": [
+      1.0,
+      1.0,
+      1.0,
+      0.0
+    ],
+    "calibrated_gain_maps": 0,
+    "mapped_bad_pixels": 0,
+    "skipped_optional_opcodes": [],
+    "noise_profile": [],
+    "demosaic": "AHD",
+    "sensor_dimensions": [
+      1024,
+      768
+    ],
+    "style": "natural",
+    "strength": 65,
+    "scene": "general",
+    "semantic_label": null,
+    "scene_classifier": "image-statistics",
+    "settings": {
+      "exposure_ev": -0.038007387828826907,
+      "shadows": 0.015,
+      "highlights": 0.02,
+      "contrast": 0.015,
+      "black_lift": 0.0,
+      "vibrance": 0.018,
+      "warmth": 0.0,
+      "separation": 0.0,
+      "texture": 0.025,
+      "dehaze": 0.0,
+      "denoise": 0.05,
+      "subject_lift": 0.0,
+      "sky_control": 0.0,
+      "vignette": 0.0,
+      "white_balance_bgr": [
+        0.9990007281303406,
+        1.0030832290649414,
+        0.9980029463768005
+      ]
+    },
+    "mode": "RAW",
+    "model": null,
+    "generative": false,
+    "backend": "LibRaw CPU / OpenCV",
+    "frames_received": 1,
+    "frames_fused": 1,
+    "digital_crop": 1,
+    "width": 1024,
+    "height": 768,
+    "working_color": "linear sRGB 16-bit; float32 rendering",
+    "output_color": "sRGB",
+    "processing_ms": 317.9
+  }
+}

@@ -194,12 +194,12 @@ def _linearize(v):
     return np.where(v <= .04045, v / 12.92, ((v + .055) / 1.055) ** 2.4)
 
 
-def _encode(v):
+def encode_linear(v):
     return np.where(v <= .0031308, v * 12.92, 1.055 * np.maximum(v, 0) ** (1/2.4) - .055)
 
 
 def _grade_tile(tile, masks, gains, r, strength, falloff):
-    original = _linearize(tile.astype(np.float32) / 255)
+    original = tile.astype(np.float32)/65535 if tile.dtype==np.uint16 else _linearize(tile.astype(np.float32) / 255)
     rgb = original * gains
     y = _luminance(rgb)
     blue, subject, skin = cv2.split(masks)
@@ -238,26 +238,30 @@ def _grade_tile(tile, masks, gains, r, strength, falloff):
     gamut = np.minimum((1-target)/np.maximum(pos,1e-6),target/np.maximum(neg,1e-6))
     result = target[:,:,None] + chroma * np.clip(gamut,0,1)[:,:,None]
     mix = original + (np.clip(result,0,1) - original) * strength
-    return np.rint(_encode(np.clip(mix,0,1))*255).astype(np.uint8)
+    return np.rint(encode_linear(np.clip(mix,0,1))*255).astype(np.uint8)
 
 
-def grade(bgr_uint8, style="signature", strength=100, mark=None, models=None):
+def grade(image, style="signature", strength=100, mark=None, models=None, linear16=False):
     """Apply a deterministic recipe and return a new image and its editable parameters."""
     if style not in STYLES or type(strength) is not int or not 0 <= strength <= 100:
         raise ValueError("Unsupported photographic style or strength")
-    if bgr_uint8.ndim != 3 or bgr_uint8.shape[2] != 3 or bgr_uint8.dtype != np.uint8 or not bgr_uint8.size:
-        raise ValueError("Expected a non-empty 8-bit BGR image")
+    if image.ndim != 3 or image.shape[2] != 3 or image.dtype != (np.uint16 if linear16 else np.uint8) or not image.size:
+        raise ValueError("Unexpected BGR image shape or precision")
     mark = mark or (lambda _percent, _detail: None)
     if strength == 0:
-        return bgr_uint8.copy(), dict(style=style, strength=0, scene=None, settings={})
+        unchanged = np.rint(encode_linear(np.linspace(0,1,65536,dtype=np.float32))*255).astype(np.uint8)[image] if linear16 else image.copy()
+        return unchanged, dict(style=style, strength=0, scene=None, settings={})
     mark(3,"Analyzing scene")
-    scene, label, levels, gains, masks = _analyse(thumbnail(bgr_uint8),models if style == "signature" else None)
+    sample = thumbnail(image)
+    if linear16:
+        sample = np.rint(encode_linear(sample.astype(np.float32) / 65535) * 255).astype(np.uint8)
+    scene, label, levels, gains, masks = _analyse(sample,models if style == "signature" else None)
     r = _recipe(style,scene,levels)
     wb_amount = .28 if style == "authentic" else .85
     gains = 1 + (np.asarray(gains,dtype=np.float32) - 1) * wb_amount
     gains *= np.float32((1-r.warmth,1,1+r.warmth))
-    h, w = bgr_uint8.shape[:2]
-    result = np.empty_like(bgr_uint8)
+    h, w = image.shape[:2]
+    result = np.empty(image.shape,dtype=np.uint8)
     nx = cv2.resize(masks,(w,masks.shape[0]),interpolation=cv2.INTER_LINEAR)
     x = np.square((np.arange(w,dtype=np.float32)+.5)/max(w,1)*2-1)[None,:]
     # Horizontal strips retain their filter halos and bound temporary float memory.
@@ -270,7 +274,7 @@ def grade(bgr_uint8, style="signature", strength=100, mark=None, models=None):
         remapped = cv2.remap(nx,np.broadcast_to(left,(bottom-top,w)),
                              np.broadcast_to(my,(bottom-top,w)),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
         falloff = np.clip((x + np.square((row+.5)/h*2-1)-.39)/1.61,0,1)**2
-        developed = _grade_tile(bgr_uint8[top:bottom],remapped,gains,r,strength/100,falloff)
+        developed = _grade_tile(image[top:bottom],remapped,gains,r,strength/100,falloff)
         result[y:end] = developed[y-top:end-top]
         mark(6+91*end/h,"Developing photograph")
     return result, dict(style=style,strength=strength,scene=scene,semantic_label=label,

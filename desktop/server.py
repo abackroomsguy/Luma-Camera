@@ -29,6 +29,7 @@ from signature import STYLES
 LOG = logging.getLogger("uvicorn.error")
 MAX_BODY = 256 << 20
 MAX_FRAME = 40 << 20
+MAX_DNG = 96 << 20
 MAX_JOBS = 12
 STILL_TIMEOUT = 600
 TTL = 24 * 3600
@@ -42,13 +43,18 @@ def digest(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 
-def development_options(style, strength):
+def development_options(style, strength, allowed=STYLES):
     """JSON integers and multipart decimal integers share the same validation."""
     if type(strength) is str and strength.isascii() and strength.isdecimal():
         strength = int(strength)
-    if style not in STYLES or type(strength) is not int or not 0 <= strength <= 100:
+    if style not in allowed or type(strength) is not int or not 0 <= strength <= 100:
         raise ValueError("Invalid photographic style or strength")
     return {"style":style,"strength":strength}
+
+def transfer_sources(folder, spec):
+    suffix = "dng" if spec["options"]["mode"] == "RAW" else "jpg"
+    return [folder/f"source-{i}.{suffix}" for i in range(len(spec["sizes"]))]
+
 
 
 class Store:
@@ -143,14 +149,14 @@ class Store:
                     continue
                 if row["status"] in ("queued","running") and row["metadata"]:
                     spec = json.loads(row["metadata"])
-                    paths = [folder/f"source-{i}.jpg" for i in range(len(spec["sizes"]))]
+                    paths = transfer_sources(folder,spec)
                     if all(p.is_file() and p.stat().st_size==size for p,size in zip(paths,spec["sizes"])):
                         db.execute("UPDATE jobs SET status='queued',progress=0,detail='Recovered from restart' WHERE id=?",(row["id"],))
                         queue.put_nowait((row["id"],paths,spec["options"]))
                         continue
                 if row["status"] in ("queued","running"):
                     db.execute("UPDATE jobs SET status='failed',detail='Desktop restarted during incomplete upload' WHERE id=?",(row["id"],))
-                for path in folder.glob("source-*.jpg"):
+                for path in folder.glob("source-*.*"):
                     path.unlink(missing_ok=True)
         for folder in self.files.iterdir():
             if folder.name not in known:
@@ -202,7 +208,11 @@ def create_app(state, models, host="127.0.0.1", port=8743):
                     raise TimeoutError("Desktop processing timed out")
                 store.mark(jid,progress,detail)
 
-            if opts["mode"] in ("OFF","SIGNATURE"):
+            if opts["mode"] == "RAW":
+                from raw_develop import develop_dng
+                meta = develop_dng(paths[0],directory/"result.jpg",opts["crop"],opts["style"],
+                                   opts["strength"],mark,processor.models)
+            elif opts["mode"] in ("OFF","SIGNATURE"):
                 meta = processor.process(paths,directory/"result.jpg",**opts,mark=mark)
             else:
                 with claim_gpu(lambda: mark(1,"Waiting for GPU")):
@@ -368,14 +378,19 @@ def create_app(state, models, host="127.0.0.1", port=8743):
             if not isinstance(rid,str) or not 1 <= len(rid) <= 128:
                 raise ValueError
             if (not isinstance(sizes,list) or not 1 <= len(sizes) <= 8 or
-                any(type(n) is not int or not 0 < n <= MAX_FRAME for n in sizes) or sum(sizes) > MAX_BODY):
+                any(type(n) is not int or not 0 < n <= (MAX_DNG if mode == "RAW" else MAX_FRAME) for n in sizes) or sum(sizes) > MAX_BODY):
                 raise ValueError
-            if not 1 <= crop <= 200 or mode not in ("OFF","NATURAL","EXTREME","SIGNATURE") or model not in ("auto","swinir","realesrgan"):
+            if not 1 <= crop <= 200 or mode not in ("OFF","NATURAL","EXTREME","SIGNATURE","RAW") or model not in ("auto","swinir","realesrgan"):
                 raise ValueError
             if mode == "NATURAL" and model == "realesrgan":
                 raise ValueError
             development = {}
-            if mode == "SIGNATURE":
+            if mode == "RAW":
+                if model != "auto" or len(sizes) != 1:
+                    raise ValueError
+                development = development_options(manifest.get("style","natural"),manifest.get("strength",65),
+                                                  ("natural","neutral","signature","vivid"))
+            elif mode == "SIGNATURE":
                 if model != "auto":
                     raise ValueError
                 development = development_options(manifest.get("style","signature"),manifest.get("strength",100))
@@ -400,8 +415,8 @@ def create_app(state, models, host="127.0.0.1", port=8743):
                        (jid,owner,rid,spec,time.time()))
         return {"id":jid}
 
-    def counts(jid, sizes):
-        paths = [store.files/jid/f"source-{i}.jpg" for i in range(len(sizes))]
+    def counts(jid, spec):
+        paths = transfer_sources(store.files/jid,spec)
         return paths, [p.stat().st_size if p.exists() else 0 for p in paths]
 
     @app.get("/transfers/{jid}")
@@ -409,8 +424,8 @@ def create_app(state, models, host="127.0.0.1", port=8743):
         row = store.get(jid,auth(req))
         if row["status"] != "uploading":
             return {"status":row["status"]}
-        sizes = json.loads(row["metadata"])["sizes"]
-        return {"status":"uploading","offsets":counts(jid,sizes)[1]}
+        spec = json.loads(row["metadata"])
+        return {"status":"uploading","offsets":counts(jid,spec)[1]}
 
     @app.put("/transfers/{jid}/{frame}")
     async def put_chunk(jid: str, frame: int, offset: int, req: Request):
@@ -424,7 +439,7 @@ def create_app(state, models, host="127.0.0.1", port=8743):
         sizes = spec["sizes"]
         if not 0 <= frame < len(sizes) or not data or not 0 <= offset < sizes[frame] or offset+len(data)>sizes[frame]:
             raise HTTPException(422,"Invalid frame range")
-        paths, offsets = counts(jid,sizes)
+        paths, offsets = counts(jid,spec)
         if offsets[frame] != offset:
             raise HTTPException(409,"Resume from the acknowledged byte offset")
         with paths[frame].open("ab") as target:
@@ -436,7 +451,7 @@ def create_app(state, models, host="127.0.0.1", port=8743):
         row = store.get(jid,auth(req))
         if row["status"] == "uploading":
             spec = json.loads(row["metadata"])
-            paths, offsets = counts(jid,spec["sizes"])
+            paths, offsets = counts(jid,spec)
             if offsets != spec["sizes"]:
                 raise HTTPException(409,"Frames incomplete")
             with store.open() as db:

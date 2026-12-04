@@ -96,3 +96,42 @@ Reproduce the desktop benchmark with
 an exposure-varied burst and verifies full-resolution results and original file
 integrity, without reading a personal gallery.
 [MobileNetV3 Small model and preprocessing](https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.mobilenet_v3_small.html)
+
+## Desktop development of sensor DNGs
+
+A RAW-capable camera can submit a single retained Bayer DNG through the existing
+paired, resumable transfer. Send `mode="RAW"`, `model="auto"`, one byte count
+in `sizes`, the digital `crop`, and optionally a `style` and integer `strength`
+from 0 to 100. Styles are `natural` (default), `neutral`, `signature`, and
+`vivid`. The desktop supports one 96 MiB input with a 52 MP unpacked sensor
+limit. Client credentials, owner isolation, byte-offset acknowledgements, queue
+and cancellation remain common to RAW and JPEG. The original DNG stays on the
+phone. Temporary desktop input is removed after processing. Results use the
+existing JPEG download and carry a development recipe in EXIF.
+
+The RAW worker checks the TIFF DNG tag and Bayer sensor IFD before unpacking.
+It applies supported calibration maps, repairs explicitly listed bad pixels,
+and measures green-plane noise in relatively flat patches when the DNG has no
+NoiseProfile. Calibrated noise or the image estimate gates light pre-demosaic
+denoising. LibRaw applies black-level correction, camera white balance, AHD
+demosaicing, color conversion and highlight blending. The renderer works from
+16-bit linear sRGB in floating-point strips through tone mapping and final
+sRGB encoding. Digital framing is applied to the developed photograph. The
+original DNG retains the available exposure latitude.
+
+The implementation handles Bayer stage-two gain grids and stage-one bad-pixel
+point lists. It rejects unsupported mandatory DNG opcodes. Optional opcode
+omissions are listed in the result. Missing shading calibration leaves shading
+uncorrected. The developer currently accepts one mosaic per job. A fully
+saturated photosite carries no recoverable measurement. Results use an 8-bit
+SDR JPEG. The installed A55 camera report lists no RAW_SENSOR output on its
+routed rear lenses. DNG verification uses a generated calibrated sensor file.
+
+Run the regressions and chart comparison from the repository root.
+
+```sh
+(cd desktop && OMP_NUM_THREADS=6 .venv/bin/python -m unittest -q test_server test_signature test_raw)
+OMP_NUM_THREADS=6 desktop/.venv/bin/python desktop/benchmark_raw.py --out /tmp/raw-metrics.json --comparison /tmp/raw-comparison.png
+```
+
+[Measured chart results](../docs/evidence/raw-chart.json) · [Matched demosaic crops](../docs/evidence/raw-chart-comparison.png) · [LibRaw processing controls](https://letmaik.github.io/rawpy/api/rawpy.Params.html) · [DNG specification](https://helpx.adobe.com/camera-raw/digital-negative.html)
