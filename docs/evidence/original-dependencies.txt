@@ -1,0 +1,10 @@
+12-04 21:28:32.163  6014  6014 E _V_CAP_XSpaceUserUtils: [Thread:main] isSystemSupportUnfixedUserId abort:java.lang.NoSuchMethodException: android.os.UserManager.getXspaceUserId []
+12-04 21:28:32.164  6014  6014 E _V_CAP_ReflectUtils: [Thread:main] android.hardware.vivocamera.VivoCameraManager
+12-04 21:28:32.168  6014  6014 E _V_CAP_BOOST_VivoBoostFrameworkManag: [Thread:main] new VivoBoostFramework () failed! :java.lang.ClassNotFoundException: com.vivo.framework.vperf.VivoPerfManager
+12-04 21:28:32.179  6014  6045 E _V_CAP_ReflectUtils: [Thread:task] android.hardware.vivocamera.VivoCameraDevice
+12-04 21:28:32.179  6014  6045 E _V_CAP_ReflectUtils: [Thread:task] android.hardware.vivocamera.VivoCameraDevice
+12-04 21:28:32.180  6014  6045 E _V_CAP_ReflectUtils: [Thread:task] android.hardware.vivocamera.VivoCameraDevice
+12-04 21:28:32.180  6014  6045 E _V_CAP_ReflectUtils: [Thread:task] android.hardware.vivocamera.VivoCameraDevice
+12-04 21:28:32.180  6014  6045 E .android.camera: hiddenapi: Accessing hidden method Landroid/security/NetworkSecurityPolicy;->setCleartextTrafficPermitted(Z)V (runtime_flags=CorePlatformApi, domain=core-platform, api=blocked,core-platform-api) from <app>/base.apk!4 (domain=app, TargetSdkVersion=36) using linking: denied
+12-04 21:28:32.206  6014  6042 D _V_CAP_VivoCharacteristicsManager: [Thread:camera_task] mFacingModeCameraType = {FACING_FRONT={}, FACING_BACK={}}
+12-04 21:28:32.206  6014  6042 D _V_CAP_VivoCharacteristicsManager: [Thread:camera_task] mFacingCameraIdSMap = {FACING_FRONT=[], FACING_BACK=[]}

@@ -1,0 +1,12 @@
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: FATAL EXCEPTION: task
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: Process: com.android.camera, PID: 6014
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: java.lang.NoSuchMethodError: No virtual method setCleartextTrafficPermitted(Z)V in class Landroid/security/NetworkSecurityPolicy; or its super classes (declaration of 'android.security.NetworkSecurityPolicy' appears in /apex/com.android.conscrypt/javalib/framework-conscrypt-nsc.jar)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at com.android.camera.CameraApp.k(CameraApp.java:14)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at com.android.camera.CameraApp.a(CameraApp.java:1)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at n2.j.run(R8$$SyntheticClass:3)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at android.os.Handler.handleCallback(Handler.java:1095)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at android.os.Handler.dispatchMessageImpl(Handler.java:135)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at android.os.Handler.dispatchMessage(Handler.java:125)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at android.os.Looper.loopOnce(Looper.java:321)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at android.os.Looper.loop(Looper.java:422)
+12-04 21:28:32.180  6014  6045 E AndroidRuntime: 	at android.os.HandlerThread.run(HandlerThread.java:139)
