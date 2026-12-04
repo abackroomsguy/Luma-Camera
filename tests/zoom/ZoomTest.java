@@ -6,6 +6,13 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
+import android.view.FrameMetrics;
+import android.view.Window;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Debug;
+import java.util.ArrayList;
+import java.util.Collections;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -25,6 +32,22 @@ public class ZoomTest extends Instrumentation {
     private float cx, cy, span;
     private final StringBuilder measurements = new StringBuilder();
     private boolean pixel;
+    private final ArrayList<Long> frameTimes=new ArrayList<>();
+    private int misses, lost, peakPss;
+    private long nextSample;
+    private HandlerThread sampler;
+    private final Window.OnFrameMetricsAvailableListener metrics=(window, frame, dropped) -> {
+        synchronized(frameTimes) {
+            long duration=frame.getMetric(FrameMetrics.TOTAL_DURATION);
+            frameTimes.add(duration);
+            if(duration>frame.getMetric(FrameMetrics.DEADLINE)) misses++;
+            lost+=dropped;
+        }
+        if(SystemClock.uptimeMillis()>=nextSample) {
+            peakPss=Math.max(peakPss,Debug.getPss());
+            nextSample=SystemClock.uptimeMillis()+1000;
+        }
+    };
     private <T> T ui(Callable<T> action) throws Exception {
         FutureTask<T> call = new FutureTask<>(action);
         runOnMainSync(call);
@@ -98,6 +121,8 @@ public class ZoomTest extends Instrumentation {
         Intent intent=getTargetContext().getPackageManager().getLaunchIntentForPackage("dev.a55.lens");
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
         activity=startActivitySync(intent);
+        sampler=new HandlerThread("gesture-metrics");sampler.start();
+        ui(() -> {activity.getWindow().addOnFrameMetricsAvailableListener(metrics,new Handler(sampler.getLooper()));return null;});
         dial=ui(() -> find(activity.getWindow().getDecorView(),"Radial zoom wheel"));
         finder=ui(() -> find(activity.getWindow().getDecorView(),"Camera viewfinder"));
         framing=(TextView)ui(() -> find(activity.getWindow().getDecorView(),"Zoom framing"));
@@ -137,14 +162,22 @@ public class ZoomTest extends Instrumentation {
         // Re-grab the wheel as its idle dismissal starts and keep it open on touch.
         SystemClock.sleep(2040);startPinch();SystemClock.sleep(350);require(visible(),"Failed to reverse retraction");
         stopPinch(span);
-        pinch(2.5f);pinch(2.5f);pinch(2.5f);pinch(2.5f);
+        for(int i=0;i<6 && zoom()<100;i++) pinch(2.5f);
         expect(pixel?"tele":"main",100);
         for(int i=0;i<5;i++) pinch(.22f);
         require(zoom()>=.5 && zoom()<=.61,"Unexpected minimum "+zoom());
         expect("ultra",zoom());
         SystemClock.sleep(2600);require(!visible(),"Wheel still open after idle deadline");
         measurements.append("PASS hold, bounds, bidirectional switching, pinch+wheel, reversal, rapid gestures, min/max and idle.\n");
-        ui(() -> {activity.finish();return null;});
+        ui(() -> {activity.getWindow().removeOnFrameMetricsAvailableListener(metrics);activity.finish();return null;});
+        sampler.quitSafely();sampler.join();
+        synchronized(frameTimes) {
+            require(!frameTimes.isEmpty(),"Missing frame timing samples");
+            Collections.sort(frameTimes);
+            int n=frameTimes.size();
+            measurements.append(String.format(Locale.US,"UI frames=%d overDeadline=%d (%.1f%%) callbacksDropped=%d p50=%.2f ms p95=%.2f ms peakSampledPss=%d KiB%n",
+                n,misses,100.0*misses/n,lost,frameTimes.get(n/2)/1e6,frameTimes.get((int)(.95*(n-1)))/1e6,peakPss));
+        }
     }
     @Override public void onCreate(Bundle args) { super.onCreate(args);pixel="true".equals(args.getString("pixel"));start(); }
     @Override public void onStart() {

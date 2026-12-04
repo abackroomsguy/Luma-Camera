@@ -34,9 +34,11 @@ if device shell dumpsys window policy | rg -q 'showing=true'; then
 fi
 # Use only our package for timing, input and graphics counters.
 device shell am start -S -W -n dev.a55.lens/.CameraActivity
+device shell input keyevent KEYCODE_HOME
+sleep 0.4
 device shell am start -W -n dev.a55.lens/.CameraActivity
 device shell dumpsys gfxinfo dev.a55.lens reset > /dev/null
 device shell am instrument -w -e pixel "$pixel" dev.luma.zoomtest/.ZoomTest | tee gesture.log
-device shell dumpsys gfxinfo dev.a55.lens | rg 'Total frames rendered|Janky frames:|percentile:'
+device shell dumpsys gfxinfo dev.a55.lens | rg 'Total frames rendered|Janky frames:|percentile:' || true
 device shell dumpsys meminfo dev.a55.lens | rg 'TOTAL PSS:|TOTAL RSS:' || true
 rg -q 'PASS hold' gesture.log

@@ -280,7 +280,7 @@ class CameraActivity : Activity() {
         root.addView(finder)
         texture=TextureView(this);finder.addView(texture)
         liveImage=imageLayer();finder.addView(liveImage)
-        stillOverlay=imageLayer();finder.addView(stillOverlay)
+        stillOverlay=imageLayer().apply { setBackgroundColor(0x63000000) };finder.addView(stillOverlay)
         marks=FinderOverlay(this).apply { contentDescription="Camera viewfinder" };finder.addView(marks)
         navBox=FrameLayout(this).apply { background=shape(0x99000000.toInt(),4,0x88ffffff.toInt());setPadding(dp(2),dp(2),dp(2),dp(2));visibility=View.GONE }
         nav=ImageView(this).apply { scaleType=ImageView.ScaleType.FIT_CENTER }
@@ -573,7 +573,7 @@ class CameraActivity : Activity() {
         presetViews.getValue(selected).apply { if (text.toString()!=displayZoom) text=displayZoom }
         val equivalent=engine.fieldEquivalentMm(zoom)
         val focal=if(equivalent.isFinite() && equivalent>0f) "${equivalent.roundToInt()} mm equiv." else "— mm equiv."
-        val lensLabel=engine.lensLabel().takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+        val lensLabel=lensStatus.substringBefore(" · ID ").takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
         if(wheelPanel.visibility==View.VISIBLE) wheelReadout.text="$focal  ·  $displayZoom$lensLabel"
         readout.text="$focal$lensLabel"
         val compact=wheelPanel.visibility!=View.VISIBLE
@@ -587,6 +587,7 @@ class CameraActivity : Activity() {
     private fun changeZoom(value:Float, settle:Boolean=true){
         if (!value.isFinite()) return
         val next=value.coerceIn(engine.minimumZoom(),100f)
+        if(showWheel && !touchingZoom) scheduleWheelDismissal()
         if(next!=zoom) {
             zoom=next
             showLensFeedback=true
@@ -627,7 +628,6 @@ class CameraActivity : Activity() {
             desktop.stopLive()
             liveImage.visibility = View.GONE; liveTag.visibility = View.GONE
             stillOverlay.animate().cancel()
-            stillOverlay.setImageBitmap(engine.previewFrame(256))
             stillOverlay.alpha = 1f
             stillOverlay.visibility = View.VISIBLE
             ui.removeCallbacks(fade);ui.postDelayed(fade,1200)
@@ -635,7 +635,7 @@ class CameraActivity : Activity() {
             return
         }
         if(s.contains(" · ID ")){
-            val physical=engine.activeCameraId()
+            val physical=s.substringAfter(" · ID ").takeIf { it.isNotBlank() }
             if (physical!=null && displayedPhysicalId!=null && physical!=displayedPhysicalId && showLensFeedback && running)
                 dialKey.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             displayedPhysicalId=physical
@@ -782,6 +782,7 @@ class CameraActivity : Activity() {
         zoomRequestPending=false
         reveal.clear()
         displayedPhysicalId=null
+        lensStatus=""
         showLensFeedback=false
         scanning = false
         sensorManager.unregisterListener(gravityListener)
