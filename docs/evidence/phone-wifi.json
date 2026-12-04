@@ -1,0 +1,30 @@
+{
+  "transport": "paired SM-A556B to desktop over Wi-Fi",
+  "model_selection": "EXTREME with explicitly selected SwinIR",
+  "jobs": [
+    {
+      "mode": "EXTREME",
+      "model": "swinir",
+      "generative": false,
+      "digital_crop": 4.767276763916016,
+      "frames_received": 3,
+      "frames_fused": 3,
+      "fusion_grid": 2,
+      "width": 3060,
+      "height": 4080,
+      "processing_ms": 8384.3
+    },
+    {
+      "mode": "EXTREME",
+      "model": "swinir",
+      "generative": false,
+      "digital_crop": 21.709779739379883,
+      "frames_received": 3,
+      "frames_fused": 3,
+      "fusion_grid": 2,
+      "width": 3060,
+      "height": 4080,
+      "processing_ms": 733.0
+    }
+  ]
+}

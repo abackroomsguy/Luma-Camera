@@ -1,0 +1,17 @@
+[Unit]
+Description=A55 desktop camera processing service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Set A55_DESKTOP to the absolute desktop/ checkout directory.
+EnvironmentFile=%h/.config/a55-camera/service.env
+ExecStart=/bin/sh -c 'exec "$A55_DESKTOP/start.sh" serve'
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

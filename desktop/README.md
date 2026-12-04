@@ -1,0 +1,56 @@
+# Desktop processing
+
+## Installation and operation
+
+Run `desktop/install-arch.sh` from the project directory on an Arch workstation with an NVIDIA driver and `uv`. It installs into `desktop/.venv`, downloads the two pinned model files into `desktop/models`, verifies their hashes and runs a CUDA arithmetic check. The project was tested with an RTX 5070, compute capability 12.0, driver 620.85.02 and PyTorch 2.11.0+cu128. Run `desktop/download-models.py` to verify or reacquire the checkpoints.
+
+Run `desktop/start.sh serve --host 192.168.0.18` with this workstation's private LAN address. The app uses DNS-SD service type `_vivocam._tcp` and port 8743. It also accepts a manual address. The server binds to the specified interface. Run `desktop/start.sh pair-code` in a second terminal and enter the printed fingerprint and code in the app. Each code lasts five minutes, permits eight attempts and can be redeemed once. The Android client checks the exact certificate digest before sending credentials and stores its token encrypted with an Android Keystore key.
+
+The default state directory is `~/.local/state/a55-camera`. This holds the TLS identity, hashed phone tokens, SQLite job records and temporary job files. Protect and retain this directory to preserve pairing. `desktop/start.sh revoke-all` invalidates saved phone tokens and pending codes. `A55_STATE`, `A55_HOST`, `A55_PORT` and `A55_MODELS` override defaults. Generated results and abandoned partial transfers expire after 24 hours. Original frames are retained on the phone and removed from the server after processing. Reopening the app resumes its on-device queue.
+
+The optional [user service](a55-camera.service) is provided for login startup. Copy it to `~/.config/systemd/user/a55-camera.service` and create `~/.config/a55-camera/service.env` with two lines:
+
+```ini
+A55_DESKTOP=/absolute/path/to/checkout/desktop
+A55_HOST=192.168.0.18
+```
+
+If the transient test service is still running, stop it during an idle period with `systemctl --user stop a55-lens-desktop.service`. Then run `systemctl --user daemon-reload` and `systemctl --user enable --now a55-camera.service`. The user service uses the same default state. Inspect logs with `journalctl --user -u a55-camera.service`.
+
+## Pipeline
+
+The desktop applies EXIF orientation, a centered digital crop and blur scoring. NATURAL and EXTREME burst processing use phase correlation for subpixel translation, reject poor matches, and weight the aligned frames by pixel agreement with the sharpest reference. For cropped bursts small enough for a finer grid, fusion samples the aligned originals onto a 2× grid. It uses edge-preserving denoising, optional bounded deconvolution, a neural restoration stage, unsharp masking, optional color balancing and JPEG encoding. JPEG dimensions match the upright full-resolution input. Moving/occluded regions lean on the reference frame. Large rotations, tracked subjects moving independently across a background, rolling shutter and atmospheric turbulence can still defeat the registration. Aircraft, wildlife and star-specific image quality have not been independently measured.
+
+| Mode | Default processing | Output label |
+|---|---|---|
+| OFF | Native center crop and interpolation on phone. Desktop API also supports this mode. | Conventional digital crop |
+| NATURAL | SwinIR x2 blended at 32% into the restored base. Multi-frame fusion when suitable frames are supplied. | Enhanced, with model and frame counts |
+| EXTREME | RealESRGAN x2plus blended at 85%. SwinIR can also be explicitly selected. | GAN output is marked generative in EXIF |
+
+The service serializes inference, keeps the selected model resident and frees the previous model before switching. Tiling uses overlapping margins, crops them before composing the result, and reduces tile size after CUDA allocation failure. The PyTorch path uses FP16 for Real-ESRGAN and FP32 for the SwinIR descriptor. Use `desktop/enable-tensorrt.sh` to build a local FP16 TensorRT engine for Real-ESRGAN. It tests numeric agreement with the trusted PyTorch checkpoint at three tile sizes before publishing the engine. A matching engine is automatically selected when the model is next loaded. Rebuild the engine after a GPU or TensorRT change. BasicVSR++ and SUPIR are outside the implemented model set. [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) · [SwinIR](https://github.com/JingyunLiang/SwinIR)
+
+## HTTP and WebSocket interface
+
+All processing routes require a phone-scoped bearer token over TLS. The phone pins the DER certificate SHA-256 printed on the desktop. Each phone can access its own jobs.
+
+| Operation | Request |
+|---|---|
+| Pair | `POST /pair` with JSON containing `code`. Returns `token`. |
+| Round-trip timing | Authenticated `HEAD /ping`. |
+| Start/resume upload | `POST /transfers` with `request_id`, JPEG byte `sizes`, `mode`, `crop` and `model`. Returns idempotent job ID. |
+| Find offsets | `GET /transfers/{id}` returns per-frame received byte counts while uploading. |
+| Upload bytes | `PUT /transfers/{id}/{frame}?offset=N` with up to 512 KiB. The Android client sends 384 KiB per chunk. An offset conflict requires refreshing offsets. |
+| Enqueue complete burst | `POST /transfers/{id}/finish` validates the expected lengths and enqueues once. |
+| Single-request compatibility | `POST /jobs` with form fields `mode`, `model`, `crop`, optional `request_id`, repeated JPEG `frames` and optional `deconvolve=1` or `color=1`. |
+| Status, cancel, download | `GET /jobs/{id}`, `DELETE /jobs/{id}`, `GET /jobs/{id}/result`. |
+| Preview | `WSS /preview?width=256&quality=75&metrics=1`; send a binary JPEG and receive a JSON timing message followed by an enhanced JPEG. Omit metrics for a binary-only reply. |
+
+The server accepts 1–8 JPEGs, up to 40 MiB and 52 megapixels per frame, and 256 MiB per transfer. The app sends original JPEGs. DNG acquisition on capable phones is a local archival path. With a complete upload, jobs can restart from their saved originals after an interrupted desktop process. An interruption during the older single-request upload requires the client to resubmit. Preview uses a one-frame latest buffer, yields to still jobs, and blends only stable pixels with the previous output to limit flicker.
+
+## Measurements from the RTX 5070
+
+In the reproducible 4000×3000 three-frame synthetic burst at a digital crop of 5, PyTorch pipeline times on the second run were **106 ms OFF**, **5.08 s NATURAL** and **1.56 s EXTREME**. These measurements include desktop decoding through JPEG encoding. The fixture has known translations; use real subject bursts to evaluate quality separately. [Raw pipeline benchmark](../docs/evidence/desktop-pipeline.jsonl)
+
+The TLS acceptance test processed a real 4080×3060 A55 source, checked the full-resolution JPEG results and EXIF, tested pairing-code replay, cross-device isolation, duplicate submission, cancellation and burst blur rejection. It exercised the staged upload with TensorRT. The WSS test used seven measured frames after warm-up at 256×192 input and 512×384 output on desktop loopback. Full timings are in the report. [TLS and GPU measurements](../docs/evidence/desktop-gpu.json) · [TensorRT numeric comparisons](../docs/evidence/desktop-tensorrt.json)
+
+Over Wi-Fi the paired SM-A556B submitted three original frames per job. The 5× main-camera burst selected by the user for EXTREME with SwinIR took 8.38 s of desktop processing including model initialization, and produced a 3060×4080 JPEG. A subsequent, more tightly cropped burst on the same model took 733 ms. [Phone job metadata](../docs/evidence/phone-wifi.json)

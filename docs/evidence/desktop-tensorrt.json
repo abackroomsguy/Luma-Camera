@@ -1,0 +1,30 @@
+[12/04/2026-21:56:41] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+{
+  "torch": "2.11.0+cu128",
+  "tensorrt": "10.13.3.9",
+  "gpu": "NVIDIA GeForce RTX 5070",
+  "weights_sha256": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+  "tiles": [
+    {
+      "height": 49,
+      "width": 67,
+      "mean_abs_error": 0.0005596469854936004,
+      "pytorch_ms": 11.03,
+      "tensorrt_ms": 4.49
+    },
+    {
+      "height": 197,
+      "width": 240,
+      "mean_abs_error": 0.0005899707903154194,
+      "pytorch_ms": 16.33,
+      "tensorrt_ms": 11.69
+    },
+    {
+      "height": 240,
+      "width": 240,
+      "mean_abs_error": 0.0005823580431751907,
+      "pytorch_ms": 20.19,
+      "tensorrt_ms": 14.56
+    }
+  ]
+}

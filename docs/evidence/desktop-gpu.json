@@ -1,0 +1,75 @@
+{
+  "torch": "2.11.0+cu128",
+  "cuda": "12.8",
+  "gpu": "NVIDIA GeForce RTX 5070",
+  "input": "A55 JPEG plus generated three-frame alignment fixture",
+  "stills": [
+    {
+      "mode": "OFF",
+      "model": null,
+      "generative": false,
+      "backend": "opencv",
+      "digital_crop": 9.5346,
+      "frames_received": 1,
+      "frames_fused": 1,
+      "fusion_grid": 1,
+      "width": 3060,
+      "height": 4080,
+      "processing_ms": 91.5,
+      "wall_ms": 169,
+      "jpeg_bytes": 1267168,
+      "distinct_progress_values_polled": 2
+    },
+    {
+      "mode": "NATURAL",
+      "model": "swinir",
+      "generative": false,
+      "backend": "pytorch",
+      "digital_crop": 4.0,
+      "frames_received": 3,
+      "frames_fused": 2,
+      "fusion_grid": 2,
+      "width": 1600,
+      "height": 1200,
+      "processing_ms": 2972.7,
+      "wall_ms": 3011,
+      "jpeg_bytes": 469477,
+      "distinct_progress_values_polled": 16
+    },
+    {
+      "mode": "EXTREME",
+      "model": "realesrgan",
+      "generative": true,
+      "backend": "tensorrt",
+      "digital_crop": 9.5346,
+      "frames_received": 1,
+      "frames_fused": 1,
+      "fusion_grid": 1,
+      "width": 3060,
+      "height": 4080,
+      "processing_ms": 353.5,
+      "wall_ms": 421,
+      "jpeg_bytes": 1244002,
+      "distinct_progress_values_polled": 4
+    }
+  ],
+  "auth_replay_owner_isolation_retry_and_cancel": "passed",
+  "preview": {
+    "transport": "desktop loopback WSS",
+    "model": "swinir",
+    "input": [
+      256,
+      192
+    ],
+    "output": [
+      512,
+      384
+    ],
+    "warmup_frames": 1,
+    "measured_frames": 7,
+    "median_roundtrip_ms": 100.5,
+    "median_inference_ms": 91.5,
+    "serialized_fps": 9.86,
+    "mean_payload_bytes_per_frame_bidirectional": 118831
+  }
+}
