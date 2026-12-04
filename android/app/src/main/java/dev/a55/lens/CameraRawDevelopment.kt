@@ -1,0 +1,260 @@
+package dev.a55.lens
+
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCharacteristics as C
+import android.hardware.camera2.CaptureResult as R
+import android.media.Image
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+import java.util.concurrent.CancellationException
+import kotlin.math.*
+
+/** Owned cropped native RAW16 samples; black levels and noise are in local CFA-site order. */
+data class RawMosaic(
+    val width:Int, val height:Int, val samples:ShortArray, val channels:IntArray,
+    val black:FloatArray, val white:Int, val whiteBalance:FloatArray, val sensorToSrgb:FloatArray,
+    val shadeWidth:Int=0, val shadeHeight:Int=0, val shade:FloatArray=FloatArray(0),
+    val badSites:IntArray=IntArray(0), val shot:FloatArray=FloatArray(0), val read:FloatArray=FloatArray(0)
+)
+
+internal data class RawDeveloped(val width:Int,val height:Int,val argb:IntArray,val diagnostics:String)
+
+internal object CameraRawDevelopment {
+    private const val INPUT_BUDGET=16_777_216
+    private const val OUTPUT_BUDGET=4_194_304
+    private val cfa=arrayOf(intArrayOf(0,1,2,3),intArrayOf(1,0,3,2),intArrayOf(1,3,0,2),intArrayOf(3,1,2,0))
+
+    fun copy(image:Image,characteristics:C,result:R):RawMosaic {
+        require(image.format==ImageFormat.RAW_SENSOR && image.planes.size==1) { "Local development requires RAW_SENSOR" }
+        require(image.timestamp==result.get(R.SENSOR_TIMESTAMP)) { "RAW sensor timestamp mismatch" }
+        val plane=image.planes.first()
+        require(plane.pixelStride==2) { "Unsupported RAW16 pixel stride" }
+        return read(plane.buffer,image.width,image.height,plane.rowStride,characteristics,result)
+    }
+
+    /** The caller owns a tight, native-endian, timestamp-matched RAW16 snapshot. */
+    fun copy(buffer:ByteBuffer,width:Int,height:Int,characteristics:C,result:R)=
+        read(buffer,width,height,width*2,characteristics,result)
+
+    private fun read(buffer:ByteBuffer,width:Int,height:Int,stride:Int,characteristics:C,result:R):RawMosaic {
+        val n=width.toLong()*height
+        require(width>=10 && height>=10 && n<=INPUT_BUDGET && stride>=width*2 && stride%2==0) { "RAW dimensions exceed local budget or packing is unsupported" }
+        val pattern=characteristics.get(C.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
+        require(pattern!=null && pattern in 0..3) { "Local RAW requires standard Bayer CFA" }
+        require(result.get(R.SENSOR_PIXEL_MODE)!=R.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION) { "Maximum-resolution CFA requires separate calibration" }
+        val active=requireNotNull(characteristics.get(C.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)) { "Missing RAW active bounds" }
+        val pixel=requireNotNull(characteristics.get(C.SENSOR_INFO_PIXEL_ARRAY_SIZE)) { "Missing RAW sensor geometry" }
+        val full=width==pixel.width && height==pixel.height
+        require(full || width==active.width() && height==active.height()) { "RAW active-array mapping unavailable" }
+        require(active.left>=0 && active.top>=0 && active.right<=pixel.width && active.bottom<=pixel.height && active.width()>=10 && active.height()>=10)
+        val w=active.width()
+        val h=active.height()
+        val gains=requireNotNull(result.get(R.COLOR_CORRECTION_GAINS)) { "Missing per-capture RAW white balance" }
+        val transform=requireNotNull(result.get(R.COLOR_CORRECTION_TRANSFORM)) { "Missing sensor-to-linear-sRGB transform" }
+        val wb=FloatArray(4){gains.getComponent(it)}
+        val matrix=FloatArray(9){transform.getElement(it%3,it/3).toFloat()}
+        val dynamicBlack=result.get(R.SENSOR_DYNAMIC_BLACK_LEVEL)
+        val fixed=characteristics.get(C.SENSOR_BLACK_LEVEL_PATTERN)
+        val phase=IntArray(4){p -> (((active.top+(p/2)) and 1)*2)+((active.left+(p%2)) and 1)}
+        val blacks=FloatArray(4){p ->
+            val idx=phase[p]
+            dynamicBlack?.getOrNull(idx) ?: requireNotNull(fixed) { "Missing sensor black level" }.getOffsetForIndex(idx%2,idx/2).toFloat()
+        }
+        val white=requireNotNull(result.get(R.SENSOR_DYNAMIC_WHITE_LEVEL) ?: characteristics.get(C.SENSOR_INFO_WHITE_LEVEL)) { "Missing sensor white level" }
+        val channels=IntArray(4){ cfa[pattern][phase[it]] }
+        val sm=result.get(R.STATISTICS_LENS_SHADING_CORRECTION_MAP)
+        require(sm==null || sm.rowCount.toLong()*sm.columnCount<=65536) { "Unsupported lens shading grid" }
+        val shading=if(sm==null) FloatArray(0) else FloatArray(sm.gainFactorCount).also { sm.copyGainFactors(it,0) }
+        val hot=result.get(R.STATISTICS_HOT_PIXEL_MAP)
+        val bad=hot.orEmpty().asSequence().filter { active.contains(it.x,it.y) }
+            .map { (it.y-active.top)*w+(it.x-active.left) }.distinct().sorted().toList().toIntArray()
+        val profile=result.get(R.SENSOR_NOISE_PROFILE)
+        val shot=if(profile?.size==4) FloatArray(4){profile[phase[it]].first.toFloat()} else FloatArray(0)
+        val read=if(profile?.size==4) FloatArray(4){profile[phase[it]].second.toFloat()} else FloatArray(0)
+        val source=buffer.slice().order(ByteOrder.nativeOrder()).asShortBuffer()
+        val x0=if(full) active.left else 0
+        val y0=if(full) active.top else 0
+        require((y0+h-1).toLong()*(stride/2)+x0+w<=source.limit()) { "Incomplete RAW buffer" }
+        val values=ShortArray(w*h)
+        for(y in 0 until h) {
+            source.position((y+y0)*(stride/2)+x0)
+            source.get(values,y*w,w)
+        }
+        return RawMosaic(w,h,values,channels,blacks,white,wb,matrix,sm?.columnCount ?: 0,sm?.rowCount ?: 0,shading,bad,shot,read)
+            .also(::validate)
+    }
+
+    private fun validate(m:RawMosaic) {
+        require(m.width>=10 && m.height>=10 && m.width.toLong()*m.height<=INPUT_BUDGET && m.samples.size==m.width*m.height)
+        require(m.channels.size==4 && m.channels.toSet()==setOf(0,1,2,3))
+        require(m.white in 2..65535 && m.black.size==4 && m.black.all{it.isFinite() && it>=0 && it<m.white-1})
+        require(m.whiteBalance.size==4 && m.whiteBalance.all{it.isFinite() && it in .05f..32f})
+        val a=m.sensorToSrgb
+        require(a.size==9 && a.all{it.isFinite() && abs(it)<32})
+        val det=a[0]*(a[4]*a[8]-a[5]*a[7])-a[1]*(a[3]*a[8]-a[5]*a[6])+a[2]*(a[3]*a[7]-a[4]*a[6])
+        require(abs(det)>.0001f) { "Singular RAW color matrix" }
+        require(m.badSites.size<=m.samples.size && m.badSites.all { it in m.samples.indices })
+        require(m.shade.size.toLong()==4L*m.shadeWidth*m.shadeHeight && m.shade.all{it.isFinite() && it in .5f..32f})
+        require(m.shot.size==m.read.size && m.shot.size in setOf(0,4))
+        require(m.shot.all{it.isFinite() && it>=0} && m.read.all{it.isFinite() && it>=0})
+    }
+
+    private val srgb=IntArray(8193){ i ->
+        val v=i/8192.0
+        ((if(v<.0031308) 12.92*v else 1.055*v.pow(1/2.4)-.055)*255+.5).toInt().coerceIn(0,255)
+    }
+    private fun encode(v:Float)=srgb[(v*8192+.5f).toInt().coerceIn(0,8192)]
+
+    private class Rows(val m:RawMosaic) {
+        private val data=Array(7){FloatArray(m.width)}
+        private val filled=IntArray(7){-1}
+        private val patched=HashMap<Int,Int>()
+        private fun count(i:Int)=m.samples[i].toInt() and 65535
+        init {
+            val invalid=m.badSites.toHashSet()
+            for(i in m.badSites) {
+                val x=i%m.width
+                val y=i/m.width
+                val neighbors=ArrayList<Int>(8)
+                for(dy in -2..2 step 2) for(dx in -2..2 step 2) {
+                    if((dx!=0 || dy!=0) && x+dx in 0 until m.width && y+dy in 0 until m.height) {
+                        val j=i+dy*m.width+dx
+                        if(j !in invalid) neighbors.add(count(j))
+                    }
+                }
+                if(neighbors.size>=2) {
+                    neighbors.sort()
+                    patched[i]=(neighbors[(neighbors.size-1)/2]+neighbors[neighbors.size/2])/2
+                }
+            }
+        }
+        fun load(row:Int):FloatArray {
+            val slot=row%data.size
+            val out=data[slot]
+            if(filled[slot]==row) return out
+            filled[slot]=row
+            val sy=row.toFloat()*(m.shadeHeight-1)/(m.height-1)
+            val iy=max(0,sy.toInt())
+            val jy=min(iy+1,m.shadeHeight-1)
+            val fy=sy-iy
+            for(x in 0 until m.width) {
+                val i=row*m.width+x
+                val site=(row and 1)*2+(x and 1)
+                val ch=m.channels[site]
+                val measurement=if(patched.isEmpty()) count(i) else patched[i] ?: count(i)
+                var normalized=((measurement-m.black[site])/(m.white-m.black[site])).coerceAtLeast(0f)
+                if(m.shade.isNotEmpty()){
+                    val sx=x.toFloat()*(m.shadeWidth-1)/(m.width-1)
+                    val ix=sx.toInt()
+                    val jx=min(ix+1,m.shadeWidth-1)
+                    val fx=sx-ix
+                    val a=m.shade[(iy*m.shadeWidth+ix)*4+ch]
+                    val b=m.shade[(iy*m.shadeWidth+jx)*4+ch]
+                    val c=m.shade[(jy*m.shadeWidth+ix)*4+ch]
+                    val d=m.shade[(jy*m.shadeWidth+jx)*4+ch]
+                    normalized*= (a+(b-a)*fx)*(1-fy)+(c+(d-c)*fx)*fy
+                }
+                out[x]=normalized*m.whiteBalance[ch]
+            }
+            return out
+        }
+        val corrected get()=patched.size
+    }
+
+    /** Demosaic in overlapping scanlines, retaining floating-point headroom through white balance and the CCM. */
+    fun develop(raw:RawMosaic,digitalCrop:Float=1f,cancelled:()->Boolean={false}):RawDeveloped =
+        render(raw,digitalCrop,cancelled,true)
+
+    internal fun render(raw:RawMosaic,digitalCrop:Float,cancelled:()->Boolean,edgeAware:Boolean):RawDeveloped {
+        validate(raw)
+        require(digitalCrop.isFinite() && digitalCrop>=1f)
+        val begin=System.nanoTime()
+        val rows=Rows(raw)
+        val availW=raw.width-4
+        val availH=raw.height-4
+        val cw=(availW/digitalCrop).roundToInt().coerceIn(2,availW)
+        val ch=(availH/digitalCrop).roundToInt().coerceIn(2,availH)
+        val left=2+(availW-cw)/2
+        val top=2+(availH-ch)/2
+        // At high native resolution combine developed 2×2 tiles before sRGB encoding; never skip Bayer sites.
+        val reduce=ceil(sqrt(cw.toDouble()*ch/OUTPUT_BUDGET)).toInt().coerceAtLeast(1)
+        val ow=(cw+reduce-1)/reduce
+        val oh=(ch+reduce-1)/reduce
+        val result=IntArray(ow*oh)
+        val outR=FloatArray(ow)
+        val outG=FloatArray(ow)
+        val outB=FloatArray(ow)
+        val cc=raw.sensorToSrgb
+        val noiseEnabled=raw.shot.size==4
+        var nearClip=0L
+        for(y in top until top+ch) {
+            if(y%8==0 && cancelled()) throw CancellationException("RAW development cancelled")
+            val aa=rows.load(y-2)
+            val a=rows.load(y-1)
+            val b=rows.load(y)
+            val c=rows.load(y+1)
+            val dd=rows.load(y+2)
+            for(x in left until left+cw) {
+                val site=(y and 1)*2+(x and 1)
+                val which=raw.channels[site]
+                var center=b[x]
+                if(noiseEnabled) {
+                    val average=(aa[x]+dd[x]+b[x-2]+b[x+2])*.25f
+                    val threshold=2.2f*sqrt(raw.shot[site]*max(0f,center/raw.whiteBalance[which])+raw.read[site])*raw.whiteBalance[which]
+                    val flat=max(max(aa[x],dd[x]),max(b[x-2],b[x+2]))-min(min(aa[x],dd[x]),min(b[x-2],b[x+2]))
+                    if(flat<threshold*2 && abs(center-average)<threshold) center+=(average-center)*.40f
+                }
+                val horizontal=(b[x-1]+b[x+1])*.5f
+                val vertical=(a[x]+c[x])*.5f
+                var red:Float
+                var green:Float
+                var blue:Float
+                if(which==0 || which==3) {
+                    val diffH=abs(b[x-1]-b[x+1]) + abs(2*center-b[x-2]-b[x+2])
+                    val diffV=abs(a[x]-c[x]) + abs(2*center-aa[x]-dd[x])
+                    val gH=(horizontal+(2*center-b[x-2]-b[x+2])*.25f).coerceIn(min(b[x-1],b[x+1]),max(b[x-1],b[x+1]))
+                    val gV=(vertical+(2*center-aa[x]-dd[x])*.25f).coerceIn(min(a[x],c[x]),max(a[x],c[x]))
+                    green=if(edgeAware) (gH*(diffV+.001f)+gV*(diffH+.001f))/(diffV+diffH+.002f)
+                        else (horizontal+vertical)*.5f
+                    val d1=(a[x-1]+c[x+1])*.5f
+                    val d2=(a[x+1]+c[x-1])*.5f
+                    val wt1=abs(a[x-1]-c[x+1])+.001f
+                    val wt2=abs(a[x+1]-c[x-1])+.001f
+                    val cross=if(edgeAware) (d1*wt2+d2*wt1)/(wt1+wt2) else (d1+d2)*.5f
+                    red=if(which==0) center else cross
+                    blue=if(which==3) center else cross
+                } else {
+                    green=center
+                    val redHorizontal=raw.channels[site xor 1]==0
+                    red=if(redHorizontal) horizontal else vertical
+                    blue=if(redHorizontal) vertical else horizontal
+                }
+                val out=(x-left)/reduce
+                outR[out]+=cc[0]*red+cc[1]*green+cc[2]*blue
+                outG[out]+=cc[3]*red+cc[4]*green+cc[5]*blue
+                outB[out]+=cc[6]*red+cc[7]*green+cc[8]*blue
+                if(center>=.995f*raw.whiteBalance[which]) nearClip++
+            }
+            val group=(y-top)/reduce
+            if((y-top+1)%reduce==0 || y==top+ch-1) {
+                val ny=min(reduce,ch-group*reduce)
+                for(x in 0 until ow) {
+                    val n=(ny*min(reduce,cw-x*reduce)).toFloat()
+                    val r=outR[x]/n
+                    val g=outG[x]/n
+                    val bValue=outB[x]/n
+                    val peak=max(r,max(g,bValue))
+                    // Compress only the highlight shoulder and preserve chromaticity.
+                    val factor=if(peak>.83f) (.83f+.17f*(1-exp(-((peak-.83f)/.17f))))/peak else 1f
+                    result[group*ow+x]=(-0x1000000) or (encode(r*factor) shl 16) or (encode(g*factor) shl 8) or encode(bValue*factor)
+                }
+                outR.fill(0f);outG.fill(0f);outB.fill(0f)
+            }
+        }
+        val detail=String.format(Locale.US,"RAW_SENSOR · cropped %dx%d Bayer → %dx%d · %s · mapped defects %d · shading %dx%d · calibrated noise %s · near-white WB samples %.2f%% · CPU %.1f ms",
+            raw.width,raw.height,ow,oh,if(edgeAware) "edge-directed" else "bilinear",rows.corrected,raw.shadeWidth,
+            raw.shadeHeight,noiseEnabled,100.0*nearClip/(cw.toLong()*ch),(System.nanoTime()-begin)/1e6)
+        return RawDeveloped(ow,oh,result,detail)
+    }
+}
