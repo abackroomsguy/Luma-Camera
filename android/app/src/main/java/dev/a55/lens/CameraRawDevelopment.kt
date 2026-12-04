@@ -187,6 +187,33 @@ internal object CameraRawDevelopment {
         val outB=FloatArray(ow)
         val cc=raw.sensorToSrgb
         val noiseEnabled=raw.shot.size==4
+        val greenCache=Array(3){FloatArray(raw.width)}
+        val greenRow=IntArray(3){-1}
+        fun greenAtRow(yy:Int):FloatArray {
+            val slot=yy%3
+            val out=greenCache[slot]
+            if(greenRow[slot]==yy) return out
+            greenRow[slot]=yy
+            val aa=rows.load(max(0,yy-2))
+            val a=rows.load(yy-1)
+            val b=rows.load(yy)
+            val c=rows.load(yy+1)
+            val dd=rows.load(min(raw.height-1,yy+2))
+            for(x in left-1..left+cw) {
+                val channel=raw.channels[(yy and 1)*2+(x and 1)]
+                if(channel==1 || channel==2) { out[x]=b[x];continue }
+                val xx=max(0,x-2)
+                val zz=min(raw.width-1,x+2)
+                val curvatureH=2*b[x]-b[xx]-b[zz]
+                val curvatureV=2*b[x]-aa[x]-dd[x]
+                val diffH=abs(b[x-1]-b[x+1])+abs(curvatureH)+.001f
+                val diffV=abs(a[x]-c[x])+abs(curvatureV)+.001f
+                val hh=((b[x-1]+b[x+1])*.5f+curvatureH*.25f).coerceIn(min(b[x-1],b[x+1]),max(b[x-1],b[x+1]))
+                val vv=((a[x]+c[x])*.5f+curvatureV*.25f).coerceIn(min(a[x],c[x]),max(a[x],c[x]))
+                out[x]=(hh*diffV+vv*diffH)/(diffV+diffH)
+            }
+            return out
+        }
         var nearClip=0L
         for(y in top until top+ch) {
             if(y%8==0 && cancelled()) throw CancellationException("RAW development cancelled")
@@ -195,6 +222,9 @@ internal object CameraRawDevelopment {
             val b=rows.load(y)
             val c=rows.load(y+1)
             val dd=rows.load(y+2)
+            val gAbove=if(edgeAware) greenAtRow(y-1) else a
+            val gHere=if(edgeAware) greenAtRow(y) else b
+            val gBelow=if(edgeAware) greenAtRow(y+1) else c
             for(x in left until left+cw) {
                 val site=(y and 1)*2+(x and 1)
                 val which=raw.channels[site]
@@ -211,24 +241,25 @@ internal object CameraRawDevelopment {
                 var green:Float
                 var blue:Float
                 if(which==0 || which==3) {
-                    val diffH=abs(b[x-1]-b[x+1]) + abs(2*center-b[x-2]-b[x+2])
-                    val diffV=abs(a[x]-c[x]) + abs(2*center-aa[x]-dd[x])
-                    val gH=(horizontal+(2*center-b[x-2]-b[x+2])*.25f).coerceIn(min(b[x-1],b[x+1]),max(b[x-1],b[x+1]))
-                    val gV=(vertical+(2*center-aa[x]-dd[x])*.25f).coerceIn(min(a[x],c[x]),max(a[x],c[x]))
-                    green=if(edgeAware) (gH*(diffV+.001f)+gV*(diffH+.001f))/(diffV+diffH+.002f)
-                        else (horizontal+vertical)*.5f
-                    val d1=(a[x-1]+c[x+1])*.5f
-                    val d2=(a[x+1]+c[x-1])*.5f
-                    val wt1=abs(a[x-1]-c[x+1])+.001f
-                    val wt2=abs(a[x+1]-c[x-1])+.001f
-                    val cross=if(edgeAware) (d1*wt2+d2*wt1)/(wt1+wt2) else (d1+d2)*.5f
+                    green=if(edgeAware) gHere[x] else (horizontal+vertical)*.5f
+                    val diag1=(a[x-1]+c[x+1])*.5f
+                    val diag2=(a[x+1]+c[x-1])*.5f
+                    val cross=if(edgeAware) {
+                        val d1=diag1-(gAbove[x-1]+gBelow[x+1])*.5f
+                        val d2=diag2-(gAbove[x+1]+gBelow[x-1])*.5f
+                        val wt1=abs(a[x-1]-c[x+1])+.001f
+                        val wt2=abs(a[x+1]-c[x-1])+.001f
+                        green+(d1*wt2+d2*wt1)/(wt1+wt2)
+                    } else (diag1+diag2)*.5f
                     red=if(which==0) center else cross
                     blue=if(which==3) center else cross
                 } else {
                     green=center
                     val redHorizontal=raw.channels[site xor 1]==0
-                    red=if(redHorizontal) horizontal else vertical
-                    blue=if(redHorizontal) vertical else horizontal
+                    val hColor=if(edgeAware) green+horizontal-(gHere[x-1]+gHere[x+1])*.5f else horizontal
+                    val vColor=if(edgeAware) green+vertical-(gAbove[x]+gBelow[x])*.5f else vertical
+                    red=if(redHorizontal) hColor else vColor
+                    blue=if(redHorizontal) vColor else hColor
                 }
                 val out=(x-left)/reduce
                 outR[out]+=cc[0]*red+cc[1]*green+cc[2]*blue
