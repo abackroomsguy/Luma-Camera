@@ -1,6 +1,6 @@
 {
   "transport": "paired SM-A556B to desktop over Wi-Fi",
-  "model_selection": "EXTREME with explicitly selected SwinIR",
+  "model_selection": "EXTREME with SwinIR or Real-ESRGAN as selected on the phone",
   "jobs": [
     {
       "mode": "EXTREME",
@@ -25,6 +25,67 @@
       "width": 3060,
       "height": 4080,
       "processing_ms": 733.0
+    },
+    {
+      "mode": "EXTREME",
+      "model": "swinir",
+      "generative": false,
+      "digital_crop": 14.777922630310059,
+      "frames_received": 3,
+      "frames_fused": 3,
+      "fusion_grid": 2,
+      "width": 3060,
+      "height": 4080,
+      "processing_ms": 9711.7
+    },
+    {
+      "mode": "EXTREME",
+      "model": "realesrgan",
+      "generative": true,
+      "digital_crop": 12.277993202209473,
+      "frames_received": 3,
+      "frames_fused": 3,
+      "fusion_grid": 2,
+      "width": 3060,
+      "height": 4080,
+      "processing_ms": 1273.6
+    },
+    {
+      "mode": "EXTREME",
+      "model": "realesrgan",
+      "generative": true,
+      "digital_crop": 8.060306549072266,
+      "frames_received": 3,
+      "frames_fused": 3,
+      "fusion_grid": 2,
+      "width": 3000,
+      "height": 4000,
+      "processing_ms": 1548.0
+    },
+    {
+      "mode": "EXTREME",
+      "model": "realesrgan",
+      "generative": true,
+      "digital_crop": 4.78319787979126,
+      "frames_received": 3,
+      "frames_fused": 3,
+      "fusion_grid": 2,
+      "width": 3060,
+      "height": 4080,
+      "processing_ms": 3564.9
+    },
+    {
+      "mode": "EXTREME",
+      "model": "realesrgan",
+      "generative": true,
+      "backend": "tensorrt",
+      "digital_crop": 1.0,
+      "frames_received": 3,
+      "frames_fused": 3,
+      "fusion_grid": 1,
+      "width": 3000,
+      "height": 4000,
+      "processing_ms": 8815.2
     }
   ]
 }
