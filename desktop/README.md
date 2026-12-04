@@ -54,3 +54,45 @@ In the reproducible 4000×3000 three-frame synthetic burst at a digital crop of 
 The TLS acceptance test processed a real 4080×3060 A55 source, checked the full-resolution JPEG results and EXIF, tested pairing-code replay, cross-device isolation, duplicate submission, cancellation and burst blur rejection. It exercised the staged upload with TensorRT. The WSS test used seven measured frames after warm-up at 256×192 input and 512×384 output on desktop loopback. Full timings are in the report. [TLS and GPU measurements](../docs/evidence/desktop-gpu.json) · [TensorRT numeric comparisons](../docs/evidence/desktop-tensorrt.json)
 
 Over Wi-Fi the paired SM-A556B submitted three original frames per job. The 5× main-camera burst selected by the user for EXTREME with SwinIR took 8.38 s of desktop processing including model initialization, and produced a 3060×4080 JPEG. A subsequent, more tightly cropped burst on the same model took 733 ms. [Phone job metadata](../docs/evidence/phone-wifi.json)
+
+## Luma Signature photographic development
+
+The existing paired `POST /transfers` accepts `mode="SIGNATURE"`, `model="auto"`,
+a `style` and an integer `strength` from 0 to 100. The same options work with
+the multipart `POST /jobs` endpoint. Styles are `authentic`, `signature`, `vivid`,
+`cinematic`, `portrait`, `night`, `aviation`, and `film`. The client retains its
+originals and receives one new full-resolution JPEG. The result carries its
+editable recipe, inferred scene, dimensions, and selected capture EXIF. A zero
+strength skips development and fusion while retaining the requested digital crop.
+
+Use `desktop/download-models.py` to install the pinned MobileNetV3 Small weights
+alongside the two restoration checkpoints. Signature uses its offline CPU
+classifier for some object categories and image statistics for luminance, haze,
+skin-color and sky estimates. Explicit style choices use the selected recipe.
+Statistics-only selection remains available when the weights are absent. The
+model label and masks are estimates.
+
+The renderer applies bounded linear-light exposure and white balance, shadow
+lift, highlight compression, contrast, restrained color separation, color
+noise reduction and texture control. It reduces vibrance and detail changes on
+likely skin pixels. Burst inputs are aligned by translation and moving or
+mismatched areas stay close to the sharp reference. Where the accepted burst
+frames differ in brightness, approximate exposure matching favors usable shadow
+or highlight samples. Already clipped detail in every source remains
+unrecoverable. This JPEG pipeline produces normal SDR output and performs no
+object synthesis, semantic inpainting, RAW development or 10-bit HDR export.
+
+Camera clients share the desktop queue. CUDA work acquires
+`$XDG_RUNTIME_DIR/luma-gpu.lock` with a per-user temporary-directory fallback.
+Cooperating gallery jobs can use the same lock. GPU waits and still processing
+have a ten-minute cooperative deadline checked at progress boundaries. Existing
+SwinIR, Real-ESRGAN and WebSocket preview modes continue to use CUDA.
+List paired credential IDs with `desktop/start.sh devices` and revoke a single
+phone with `desktop/start.sh revoke-device --device ID`. The IDs are derived
+from paired credentials and are independent of hardware identifiers.
+
+Reproduce the desktop benchmark with
+`desktop/.venv/bin/python desktop/benchmark_signature.py --gpu`. It generates
+an exposure-varied burst and verifies full-resolution results and original file
+integrity, without reading a personal gallery.
+[MobileNetV3 Small model and preprocessing](https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.mobilenet_v3_small.html)

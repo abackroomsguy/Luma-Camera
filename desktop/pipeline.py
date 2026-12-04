@@ -1,5 +1,6 @@
 """Desktop image restoration. OpenCV works in BGR; Spandrel expects RGB."""
 import gc
+import io
 import math
 import logging
 import time
@@ -7,7 +8,9 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
+
+from signature import grade
 
 MODELS = {
     "swinir": "002_lightweightSR_DIV2K_s64w8_SwinIR-S_x2.pth",
@@ -16,7 +19,7 @@ MODELS = {
 MAX_PIXELS = 52_000_000
 
 
-def load_crop(source, crop):
+def load_crop(source, crop, color_manage=False):
     with Image.open(source) as image:
         if image.format != "JPEG" or image.width * image.height > MAX_PIXELS:
             raise ValueError("Expected a JPEG of at most 52 megapixels")
@@ -25,6 +28,13 @@ def load_crop(source, crop):
         cw, ch = max(1, round(w / crop)), max(1, round(h / crop))
         x, y = (w - cw) // 2, (h - ch) // 2
         roi = upright.crop((x, y, x + cw, y + ch)).convert("RGB")
+        profile = image.info.get("icc_profile")
+        if color_manage and profile:
+            try:
+                roi = ImageCms.profileToProfile(
+                    roi,ImageCms.ImageCmsProfile(io.BytesIO(profile)),ImageCms.createProfile("sRGB"),outputMode="RGB")
+            except (OSError,ValueError,ImageCms.PyCMSError):
+                logging.getLogger(__name__).warning("Could not convert JPEG ICC profile, using sRGB")
         return cv2.cvtColor(np.asarray(roi), cv2.COLOR_RGB2BGR), (w, h)
 
 
@@ -36,22 +46,26 @@ def thumbnail(img, limit=832):
                       interpolation=cv2.INTER_AREA).astype(np.float32)
 
 
-def fuse(paths, crop, mark, enable=True):
+def fuse(paths, crop, mark, enable=True, exposure_fusion=False):
     """Align most focused exposure first and gate occluded/moving pixels."""
-    base, size = load_crop(paths[0], crop)
+    base, size = load_crop(paths[0], crop, exposure_fusion)
     if not enable or len(paths) == 1:
         return base, size, 1, 1
     scores = []
     for i, path in enumerate(paths):
         mark(2 + 8*i/len(paths), "Measuring focus")
-        frame, dims = load_crop(path, crop)
+        frame, dims = load_crop(path, crop, exposure_fusion)
         if dims != size:
             raise ValueError("Burst frames must have the same upright dimensions")
-        score = cv2.Laplacian(thumbnail(frame), cv2.CV_32F).var()
+        gray = thumbnail(frame)
+        score = cv2.Laplacian(gray, cv2.CV_32F).var()
+        if exposure_fusion:
+            clipping = np.mean((gray < 9) | (gray > 246))
+            score *= max(.35,1-clipping*1.6)
         scores.append(float(score))
     del frame
     best = int(np.argmax(scores))
-    base, _ = load_crop(paths[best], crop)
+    base, _ = load_crop(paths[best], crop, exposure_fusion)
     ref = thumbnail(base)
     if min(ref.shape) < 8:
         return base, size, 1, 1
@@ -69,8 +83,9 @@ def fuse(paths, crop, mark, enable=True):
         mark(11 + 20*i/len(paths), "Aligning burst")
         if i == best or scores[i] < scores[best] * 0.45:
             continue
-        frame, _ = load_crop(path, crop)
-        (dx, dy), confidence = cv2.phaseCorrelate(ref.copy(), thumbnail(frame), window)
+        frame, _ = load_crop(path, crop, exposure_fusion)
+        sample = thumbnail(frame)
+        (dx, dy), confidence = cv2.phaseCorrelate(ref.copy(), sample, window)
         dx *= w/ref.shape[1]
         dy *= h/ref.shape[0]
         if confidence < 0.12 or not math.isfinite(dx+dy) or abs(dx)>w*.15 or abs(dy)>h*.15:
@@ -79,9 +94,19 @@ def fuse(paths, crop, mark, enable=True):
                           [0, scale, (scale-1)/2 - dy*scale]])
         aligned = cv2.warpAffine(frame, mat, out_size, flags=cv2.INTER_CUBIC,
                                  borderMode=cv2.BORDER_REPLICATE)
-        # Limit the contribution when moving foliage, wings or parallax change the scene.
-        diff = cv2.cvtColor(cv2.absdiff(reference, aligned), cv2.COLOR_BGR2GRAY)
-        weight = np.clip(1 - diff.astype(np.float32)/26, 0, 1)**2
+        # Brightness matching excludes clipped pixels. Capture metadata may vary,
+        # and a JPEG gain is only an approximation near its toe and shoulder.
+        weight = None
+        if exposure_fusion:
+            available = (ref > 29) & (ref < 221) & (sample > 25) & (sample < 227)
+            if np.mean(available) >= .16:
+                ratio = float(np.median(ref[available]) / max(1.,np.median(sample[available])))
+                if .52 <= ratio <= 1.85 and abs(ratio-1) >= .08:
+                    weight = _exposure_match(reference,aligned,ratio)
+        if weight is None:
+            # Limit the contribution when moving foliage, wings or parallax change the scene.
+            diff = cv2.cvtColor(cv2.absdiff(reference, aligned), cv2.COLOR_BGR2GRAY)
+            weight = np.clip(1 - diff.astype(np.float32)/26, 0, 1)**2
         if dx:
             edge = min(out_size[0], math.ceil(abs(dx)*scale)+2)
             if dx>0:
@@ -94,13 +119,49 @@ def fuse(paths, crop, mark, enable=True):
                 weight[-edge:] = 0
             else:
                 weight[:edge] = 0
-        if np.mean(weight) < .15:
+        if np.mean(weight) < (.025 if exposure_fusion else .15):
             continue
         total += aligned * weight[:, :, None]
         weights += weight
         accepted += 1
     np.divide(total, weights[:, :, None], out=total)
     return np.clip(total, 0, 255).astype(np.uint8), size, accepted, scale
+
+
+def _exposure_match(reference, aligned, ratio):
+    """Match one registered exposure and weight partial recoverable shadows and highlights."""
+    raw_luma = cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY)
+    ref_luma = cv2.cvtColor(reference, cv2.COLOR_BGR2GRAY)
+    cv2.multiply(aligned, (ratio,ratio,ratio,0), dst=aligned)
+    shifted = cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY)
+    difference = cv2.absdiff(ref_luma,shifted).astype(np.float32)
+    match = np.clip(1 - difference/31, 0, 1)**2
+    # Prefer the source with headroom in the direction where it can add signal.
+    if ratio > 1:
+        useful = np.clip((ref_luma.astype(np.float32)-145)/100,.16,1)
+    else:
+        useful = np.clip((113-ref_luma.astype(np.float32))/90,.16,1)
+    exposed = np.clip((raw_luma.astype(np.float32)-6)/29,0,1)
+    exposed *= np.clip((250-raw_luma.astype(np.float32))/26,0,1)
+    return match * useful * exposed
+
+
+def _result_exif(source, details):
+    import json
+    # Preserve capture metadata that still describes the derived frame. A new
+    # IFD omits stale dimensions, built-in previews, location and maker notes.
+    exif = Image.Exif()
+    with Image.open(source) as image:
+        original = image.getexif()
+        for key in (271,272,306,315):
+            if key in original:
+                exif[key] = original[key]
+        sub = original.get_ifd(34665)
+        if sub:
+            exif[34665] = {key:sub[key] for key in (33434,33437,34855,36867,36868,37386,42036) if key in sub}
+    exif[270] = json.dumps(details,separators=(",",":"))
+    exif[305] = "Luma photographic development"
+    return exif
 
 
 class Restorer:
@@ -179,11 +240,17 @@ class Restorer:
             torch.cuda.empty_cache()
         raise RuntimeError("Insufficient GPU memory even with 32-pixel tiles")
 
-    def process(self, paths, output, mode, crop, model_name, mark, deconvolve=False, color=False):
+    def process(self, paths, output, mode, crop, model_name, mark, deconvolve=False, color=False,
+                style="signature", strength=100):
         start = time.monotonic()
-        src, size, accepted, fusion_scale = fuse(paths, crop, mark, enable=mode!="OFF")
+        develop = mode == "SIGNATURE"
+        src, size, accepted, fusion_scale = fuse(paths, crop, mark,
+            enable=mode!="OFF" and (not develop or strength > 0), exposure_fusion=develop)
         chosen = None
-        if mode != "OFF":
+        grading = {}
+        if develop:
+            src, grading = grade(src,style,strength,mark=lambda p,d: mark(34+p*.57,d),models=self.models)
+        elif mode != "OFF":
             chosen = ("swinir" if mode == "NATURAL" else "realesrgan") if model_name == "auto" else model_name
             if mode == "NATURAL" and chosen == "realesrgan":
                 raise ValueError("Choose EXTREME to enable GAN restoration")
@@ -211,11 +278,8 @@ class Restorer:
         metadata = {"mode": mode, "model": chosen, "generative": chosen == "realesrgan",
                     "backend": ("opencv" if chosen is None else getattr(self.model, "backend", "pytorch")),
                     "digital_crop":crop, "frames_received":len(paths),"frames_fused":accepted,
-                    "fusion_grid":fusion_scale,"width":size[0],"height":size[1]}
-        import json
-        exif = Image.Exif()
-        exif[270] = json.dumps(metadata, separators=(",",":"))
-        exif[305] = "A55 desktop digital restoration"
+                    "fusion_grid":fusion_scale,"width":size[0],"height":size[1]} | grading
+        exif = _result_exif(paths[0],metadata)
         Image.fromarray(cv2.cvtColor(final,cv2.COLOR_BGR2RGB)).save(output,"JPEG",quality=95,exif=exif)
         metadata["processing_ms"] = round((time.monotonic()-start)*1000,1)
         return metadata

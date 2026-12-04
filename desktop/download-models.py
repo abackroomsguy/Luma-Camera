@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the two upstream checkpoints into the private model directory."""
+"""Download verified upstream checkpoints into the private model directory."""
 import argparse
 import hashlib
 import os
@@ -8,6 +8,9 @@ from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 
 MODELS = {
+    "mobilenet_v3_small-047dcff4.pth": (
+        "https://download.pytorch.org/models/mobilenet_v3_small-047dcff4.pth",
+        "047dcff4addef86ea5bc2eff13c9614dc11f47ab1160d0a71a25e7db994f4e1f"),
     "RealESRGAN_x2plus.pth": (
         "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
         "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb"),

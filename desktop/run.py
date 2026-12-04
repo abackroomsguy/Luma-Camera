@@ -47,7 +47,7 @@ def identity(home):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["serve","pair-code","pair-qr","fingerprint","revoke-all"])
+    parser.add_argument("command",choices=["serve","pair-code","pair-qr","fingerprint","devices","revoke-device","revoke-all"])
     parser.add_argument("--host",default=os.getenv("A55_HOST","127.0.0.1"))
     parser.add_argument("--port",type=int,default=int(os.getenv("A55_PORT","8743")))
     parser.add_argument("--state",type=Path,default=Path(os.environ.get("A55_STATE",
@@ -56,13 +56,28 @@ def main():
     parser.add_argument("--address", help="Phone-facing host or IP and optional port for pair-qr")
     parser.add_argument("--away", help="Optional away endpoint for pair-qr")
     parser.add_argument("--qr-output",type=Path,help="Save the one-use QR as PNG")
+    parser.add_argument("--device", help="Credential ID from the devices command")
     a = parser.parse_args()
+    if a.command=="revoke-device" and (not a.device or len(a.device)!=12):
+        parser.error("Use --device with a full 12-character ID from the devices command")
     if a.command=="pair-qr" and not a.address:
         parser.error("Use --address with the desktop's LAN address or forwarded public address")
     os.umask(0o077)
     a.state.mkdir(exist_ok=True,parents=True,mode=0o700)
     cert,key,pin = identity(a.state)
     store = Store(a.state)
+    if a.command in {"devices","revoke-device"}:
+        with store.open() as db:
+            if a.command=="devices":
+                for device, in db.execute("SELECT substr(owner,1,12) FROM phones ORDER BY rowid"):
+                    print(device)
+            else:
+                rows = db.execute("SELECT owner FROM phones WHERE substr(owner,1,12)=?",(a.device,)).fetchall()
+                if len(rows) != 1:
+                    parser.error("Credential ID does not identify a single phone")
+                db.execute("DELETE FROM phones WHERE owner=?",(rows[0][0],))
+                print(f"Revoked device {a.device}")
+        return
     if a.command=="revoke-all":
         with store.open() as db:
             db.execute("DELETE FROM phones")

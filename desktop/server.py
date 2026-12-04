@@ -23,11 +23,14 @@ from PIL import Image
 from starlette.datastructures import UploadFile
 
 from pipeline import Restorer
+from gpu_lease import claim_gpu
+from signature import STYLES
 
 LOG = logging.getLogger("uvicorn.error")
 MAX_BODY = 256 << 20
 MAX_FRAME = 40 << 20
 MAX_JOBS = 12
+STILL_TIMEOUT = 600
 TTL = 24 * 3600
 
 
@@ -37,6 +40,15 @@ class Cancelled(Exception):
 
 def digest(s):
     return hashlib.sha256(s.encode()).hexdigest()
+
+
+def development_options(style, strength):
+    """JSON integers and multipart decimal integers share the same validation."""
+    if type(strength) is str and strength.isascii() and strength.isdecimal():
+        strength = int(strength)
+    if style not in STYLES or type(strength) is not int or not 0 <= strength <= 100:
+        raise ValueError("Invalid photographic style or strength")
+    return {"style":style,"strength":strength}
 
 
 class Store:
@@ -183,8 +195,18 @@ def create_app(state, models, host="127.0.0.1", port=8743):
         directory = store.files/jid
         try:
             store.mark(jid,1,"Opening frames")
-            meta = processor.process(paths, directory/"result.jpg", **opts,
-                                     mark=lambda p,d: store.mark(jid,p,d))
+            deadline = time.monotonic() + STILL_TIMEOUT
+
+            def mark(progress, detail):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Desktop processing timed out")
+                store.mark(jid,progress,detail)
+
+            if opts["mode"] in ("OFF","SIGNATURE"):
+                meta = processor.process(paths,directory/"result.jpg",**opts,mark=mark)
+            else:
+                with claim_gpu(lambda: mark(1,"Waiting for GPU")):
+                    meta = processor.process(paths,directory/"result.jpg",**opts,mark=mark)
             store.mark(jid,99,"Saving result")
             with store.open() as db:
                 db.execute("UPDATE jobs SET status='done', progress=100, detail='Ready', metadata=? WHERE id=? AND status!='cancelled'",
@@ -271,7 +293,7 @@ def create_app(state, models, host="127.0.0.1", port=8743):
         async with req.form(max_files=8,max_fields=8,max_part_size=2048) as data:
             mode = data.get("mode","NATURAL")
             model = data.get("model","auto")
-            if mode not in ("OFF","NATURAL","EXTREME") or model not in ("auto","swinir","realesrgan"):
+            if mode not in ("OFF","NATURAL","EXTREME","SIGNATURE") or model not in ("auto","swinir","realesrgan"):
                 raise HTTPException(422,"Unknown mode or model")
             if mode=="NATURAL" and model=="realesrgan":
                 raise HTTPException(422,"GAN restoration requires EXTREME")
@@ -281,6 +303,14 @@ def create_app(state, models, host="127.0.0.1", port=8743):
                     raise ValueError
             except (TypeError,ValueError):
                 raise HTTPException(422,"Invalid digital crop")
+            development = {}
+            if mode == "SIGNATURE":
+                try:
+                    if model != "auto":
+                        raise ValueError("Use model auto with SIGNATURE")
+                    development = development_options(data.get("style","signature"),data.get("strength",100))
+                except (TypeError,ValueError) as err:
+                    raise HTTPException(422,str(err)) from err
             request_id = data.get("request_id") or None
             if request_id and (not isinstance(request_id,str) or len(request_id)>128):
                 raise HTTPException(422,"Invalid request ID")
@@ -309,7 +339,7 @@ def create_app(state, models, host="127.0.0.1", port=8743):
                         await asyncio.to_thread(shutil.copyfileobj,frame.file,target)
                     paths.append(path)
                 opts = dict(mode=mode, crop=crop, model_name=model,
-                            deconvolve=data.get("deconvolve")=="1", color=data.get("color")=="1")
+                            deconvolve=data.get("deconvolve")=="1", color=data.get("color")=="1") | development
                 spec = json.dumps({"sizes":[f.size for f in frames],"options":opts})
                 with store.open() as db:
                     db.execute("UPDATE jobs SET metadata=? WHERE id=?",(spec,jid))
@@ -340,13 +370,18 @@ def create_app(state, models, host="127.0.0.1", port=8743):
             if (not isinstance(sizes,list) or not 1 <= len(sizes) <= 8 or
                 any(type(n) is not int or not 0 < n <= MAX_FRAME for n in sizes) or sum(sizes) > MAX_BODY):
                 raise ValueError
-            if not 1 <= crop <= 200 or mode not in ("OFF","NATURAL","EXTREME") or model not in ("auto","swinir","realesrgan"):
+            if not 1 <= crop <= 200 or mode not in ("OFF","NATURAL","EXTREME","SIGNATURE") or model not in ("auto","swinir","realesrgan"):
                 raise ValueError
             if mode == "NATURAL" and model == "realesrgan":
                 raise ValueError
+            development = {}
+            if mode == "SIGNATURE":
+                if model != "auto":
+                    raise ValueError
+                development = development_options(manifest.get("style","signature"),manifest.get("strength",100))
         except (ValueError,TypeError,KeyError):
             raise HTTPException(422,"Invalid transfer manifest")
-        options = dict(mode=mode, crop=crop, model_name=model)
+        options = dict(mode=mode, crop=crop, model_name=model) | development
         spec = json.dumps(dict(sizes=sizes,options=options))
         with store.open() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -461,7 +496,13 @@ def create_app(state, models, host="127.0.0.1", port=8743):
             scale = min(1.,width/max(inp.shape[:2]))
             small = cv2.resize(inp,(max(1,round(inp.shape[1]*scale)),max(1,round(inp.shape[0]*scale))),interpolation=cv2.INTER_AREA)
             start = time.monotonic()
-            out = processor.neural(small,model,lambda *_:None)
+            def wait_for_preview_gpu():
+                if time.monotonic() - start > 1:
+                    raise TimeoutError("GPU is busy")
+            with claim_gpu(wait_for_preview_gpu):
+                inference_start = time.monotonic()
+                out = processor.neural(small,model,lambda *_:None)
+            start = inference_start
             inference_ms = (time.monotonic()-start)*1000
             if previous is not None and previous.shape==out.shape:
                 delta = cv2.cvtColor(cv2.absdiff(out,previous),cv2.COLOR_BGR2GRAY)
@@ -496,6 +537,9 @@ def create_app(state, models, host="127.0.0.1", port=8743):
             reader = asyncio.create_task(read())
             try:
                 while (packet:=await latest.get()) is not None:
+                    if not store.owner(ws.headers):
+                        await ws.close(code=1008,reason="Pairing expired")
+                        return
                     if gpu.locked() or not queue.empty():
                         await ws.close(code=1013,reason="Still processing has priority")
                         return
