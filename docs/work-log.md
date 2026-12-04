@@ -26,3 +26,8 @@
 - Implemented OpenGL ES compute preview restoration with bounded GPU work and conservative spatial and temporal processing. Measured FSRCNN-small and ESPCN on the Xclipse 530. The app defaults to Off and permits Low, Medium, High and Auto.
 - Tested the installed APK, fixed a startup crash from a malformed gallery icon coordinate pair, and verified a 2× full-resolution burst, separate JPEG crop metadata and the AI Gallery launch. Exported a sample sidecar from the device. Added the shared ADB lock to the test entry point.
 - Repeated the complete routing, capture and preview restart sequence under the shared exclusive ADB lock. The fixed-30-FPS model comparison also held the lock through all 30 measurement windows and returned to the installed camera app before releasing it.
+
+## 4 December 2026 · Away access
+
+- Added an optional second desktop route. Home and away connections share the certificate pin, paired token, queued job IDs and upload offsets. The client switches routes after a network failure. The away settings include a connection test that authenticates before selecting the route.
+- Built and installed A55 Lens 1.4 in place. Verified the new setting and authenticated TLS connection from the physical A55 through a temporary USB TCP relay to the running desktop service. The six desktop protocol regression tests passed.

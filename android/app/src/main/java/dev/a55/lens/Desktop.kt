@@ -105,12 +105,73 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadScheduledExecutor()
     private val control = Executors.newSingleThreadExecutor()
-    @Volatile private var remote: Peer? = runCatching {
-        peer(address, prefs.getString("pin","")!!, secret.decrypt(prefs.getString("token","")!!))
+    private data class Routes(val home: Peer, val away: Peer?, val active: Peer = home)
+    private val routeLock = Any()
+    @Volatile private var routes: Routes? = runCatching {
+        val token = secret.decrypt(prefs.getString("token","")!!)
+        val home = peer(address, fingerprint, token)
+        val away = awayAddress.takeIf { it.isNotBlank() }?.let {
+            runCatching { peer(it,home.pin,token) }.getOrNull()
+        }
+        Routes(home,away)
     }.getOrNull()
-    val paired get() = remote != null
+    private val remote get() = routes?.active
+    val paired get() = routes != null
     val address get() = prefs.getString("address", "").orEmpty()
+    val awayAddress get() = prefs.getString("awayAddress", "").orEmpty()
     val fingerprint get() = prefs.getString("pin", "").orEmpty()
+
+    private fun switchRoute(failed: Peer) {
+        synchronized(routeLock) {
+            val current = routes ?: return
+            val alternate = if (current.active === current.home) current.away else current.home
+            if (current.active === failed && alternate != null) {
+                routes = current.copy(active = alternate)
+            }
+        }
+    }
+
+    fun setAwayAddress(value: String, callback: (String, Boolean) -> Unit) = control.execute {
+        val result = runCatching {
+            synchronized(routeLock) {
+                val current = checkNotNull(routes) { "Pair a desktop first" }
+                val address = value.trim()
+                val alternate = address.takeIf { it.isNotEmpty() }?.let {
+                    peer(it,current.home.pin,current.home.token).also { candidate ->
+                        require(candidate.url != current.home.url) { "Enter an address reachable away from home" }
+                    }
+                }
+                check(prefs.edit().putString("awayAddress",address).commit()) { "Unable to save desktop address" }
+                routes = current.copy(away=alternate,active=current.home)
+                if (alternate != null) "Away address saved" else "Away address removed"
+            }
+        }
+        main.post {
+            if (!closed) {
+                if (result.isSuccess) stopLive()
+                callback(result.getOrElse { it.message ?: "Invalid desktop address" }, result.isSuccess)
+            }
+        }
+    }
+
+    fun testAwayAddress(callback: (String) -> Unit) = control.execute {
+        val message = runCatching {
+            val alternate = checkNotNull(routes?.away) { "Save an away address first" }
+            alternate.http.newCall(alternate.request("/ping").head().build()).execute().use { it.checked() }
+            synchronized(routeLock) {
+                val current = routes
+                if (current?.away === alternate) routes = current.copy(active = alternate)
+            }
+            "Away address connected"
+        }.getOrElse { it.message ?: "Away address unreachable" }
+        main.post {
+            if (!closed) {
+                if (message == "Away address connected") stopLive()
+                callback(message)
+            }
+        }
+    }
+
     @Volatile var jobStatus = if (paired) "Desktop paired" else "Local capture"
         private set
     private val lock = Any()
@@ -153,9 +214,16 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
                 JSONObject(it.checked().body!!.string()).getString("token")
             }
             val encrypted = secret.encrypt(token)
-            check(prefs.edit().putString("address",host.trim()).putString("pin",provisional.pin)
-                .putString("token",encrypted).commit()) { "Unable to save pairing" }
-            remote = provisional.copy(token=token)
+            synchronized(routeLock) {
+                val previous = routes
+                val home = provisional.copy(token=token)
+                val away = previous?.away?.takeIf { previous.home.pin == home.pin && it.url != home.url }
+                    ?.copy(token=token)
+                check(prefs.edit().putString("address",host.trim()).putString("pin",home.pin)
+                    .putString("awayAddress",if (away != null) awayAddress else "")
+                    .putString("token",encrypted).commit()) { "Unable to save pairing" }
+                routes = Routes(home,away)
+            }
             main.post { stopLive() }
             "Desktop paired"
         }.getOrElse { it.message ?: "Pairing failed" }
@@ -244,6 +312,7 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
         } catch (e: java.io.FileNotFoundException) {
             remove(id); report("Original capture unavailable")
         } catch (e: IOException) {
+            switchRoute(p)
             android.util.Log.i("A55Transfer", "Retry ${e.javaClass.simpleName}")
             report("Desktop unreachable · retrying from saved progress")
         }
@@ -402,7 +471,7 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
                         receivedFrames++
                         liveStats = buildString {
                             append("Last processed frame  ${ms} ms readback to display callback")
-                            pingMs?.let { append("\nLAN HTTP round trip  ${it} ms") }
+                            pingMs?.let { append("\nDesktop HTTP round trip  ${it} ms") }
                             inferenceMs?.let { append("\nGPU inference  %.1f ms".format(Locale.US,it)) }
                             utilization?.let { append("\nGPU utilization  %.0f%%".format(Locale.US,it)) }
                             append("\nJPEG payload rate  ${(data.size+sentBytes)*8/ms} kb/s")
@@ -419,14 +488,31 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
                         }
                     }
                 }
-                override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?) { main.post { if (generation == epoch) { stopLive(); receive(null) } } }
+                override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?) {
+                    main.post {
+                        if (generation == epoch) {
+                            if (response == null && t is IOException) switchRoute(p)
+                            stopLive()
+                            receive(null)
+                        }
+                    }
+                }
                 override fun onClosed(webSocket:WebSocket,code:Int,reason:String) { main.post { if (generation == epoch) { stopLive(); receive(null) } } }
             })
             return
         }
         // The native view remains visible while a GPU model first loads.
-        val timeout = if (opened && receivedFrames==0) 20_000 else 2400
-        if ((!opened || inFlight.get()) && now-started>timeout) { stopLive(); receive(null); return }
+        val timeout = when {
+            !opened -> 6500
+            receivedFrames == 0 -> 20_000
+            else -> 4000
+        }
+        if ((!opened || inFlight.get()) && now-started>timeout) {
+            if (!opened) switchRoute(p)
+            stopLive()
+            receive(null)
+            return
+        }
         if (!opened || !inFlight.compareAndSet(false,true)) return
         samplePing(p,now)
         val bm = frame() ?: run { inFlight.set(false); return }

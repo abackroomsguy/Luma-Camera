@@ -69,6 +69,7 @@ internal class Panels(private val a:CameraActivity) {
         }
         section(body,"Desktop processing")
         row(body,"Paired desktop",if(a.desktop.paired)a.desktop.address else "Pair device"){pairing()}
+        if (a.desktop.paired) row(body,"Away address",a.desktop.awayAddress.ifBlank { "Set address" }){awayAddress()}
         row(body,"Processing queue","${a.desktop.queued}"){queue()}
         row(body,"Desktop live preview",onOff(prefs.getBoolean("live",false))){if(!a.desktop.paired)pairing() else {toggle("live",false);settings()}}
         row(body,"Preview resolution","${prefs.getInt("width",384)} px"){choice("Preview width",listOf(256,384,512,640).map{"$it px"},listOf(256,384,512,640).indexOf(prefs.getInt("width",384)),::settings){i->prefs.edit().putInt("width",listOf(256,384,512,640)[i]).apply();settings()}}
@@ -167,6 +168,26 @@ internal class Panels(private val a:CameraActivity) {
         }
         a.desktop.discover{addr->found.tag=addr;found.text=addr;if(host.text.isEmpty())host.setText(addr)}
     }
+    private fun awayAddress() = page("Away address",::settings) { body ->
+        paragraph(body,"Enter your desktop’s public hostname or IP and the forwarded TCP port.")
+        val address = field(body,"Host or IP:port",a.desktop.awayAddress)
+        val result = a.label("",13,GOLD).apply { gravity=Gravity.START }
+        body.addView(result,-1,-2)
+        row(body,"Save address") {
+            a.desktop.setAwayAddress(address.text.toString()) { message, saved ->
+                if (saved) {
+                    a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                        .hideSoftInputFromWindow(address.windowToken,0)
+                    result.text = message
+                } else result.text=message
+            }
+        }
+        row(body,"Test saved address"){
+            result.text = "Connecting…"
+            a.desktop.testAwayAddress { result.text = it }
+        }
+    }
+
     private fun queue(){
         page("Processing queue",::settings){body->
             row(body,"Queued captures",a.desktop.queued.toString())

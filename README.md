@@ -36,6 +36,14 @@ desktop/start.sh pair-code
 
 For the legacy remote finder, enable **Settings → Desktop live preview** after pairing and set the on-device preview to Off. Preview width and JPEG quality are configurable. One frame is in flight at a time and still jobs take priority. The native finder remains available during network loss. An authenticated endpoint and the optional GPU metrics message supply latency and throughput diagnostics.
 
+## Use the desktop away from home
+
+Pair while on the home network. In **Settings → Away address**, save your router's public IPv4 or hostname and the external port, such as `photos.example.net:8743`. Forward that **one TCP port** to the desktop's LAN address on port 8743. On this workstation the target is `192.168.0.18:8743`. Keep the processing service running. The app alternates between its home and away addresses on connection failure. Both routes authenticate to the same pinned certificate and use the same paired token, queued jobs, and uploaded byte offsets. **Test saved address** verifies the TLS connection and token and temporarily selects that route on a successful test.
+
+Use mobile data to test outside the LAN, since some routers cannot forward connections from their own Wi-Fi to the public address. If your ISP shares ports, choose an external TCP port within the assigned range and use that external port in the app. A service running behind carrier NAT without inbound forwarding needs another route, such as a private VPN or a relay.
+
+Enable **Desktop live preview** and set the local AI preview to Off to stream the finder over the chosen connection. Use **Enhancement** under Settings to queue new photos, or **Enhance** from the camera gallery to queue a saved capture. Offline jobs resume when the app is running and a route becomes reachable.
+
 ## Build and verification
 
 Set `JAVA_HOME` to a JDK 17 or 21 installation. Run `scripts/build-android.sh` from Linux with curl, zip and unzip installed. The script verifies pinned SDK, compiler and library downloads and signs the result in `builds/`. Keep `.private/device-build.jks` local and backed up to update the same installation. A clean checkout generates a different signing key.
