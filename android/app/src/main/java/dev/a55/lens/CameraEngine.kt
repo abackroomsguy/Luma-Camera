@@ -10,6 +10,9 @@ import android.hardware.camera2.*
 import android.hardware.camera2.CameraCharacteristics as C
 import android.hardware.camera2.CaptureRequest as R
 import android.hardware.camera2.params.MeteringRectangle
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import java.util.concurrent.Executor
 import android.media.Image
 import android.media.ImageReader
 import android.net.Uri
@@ -30,7 +33,8 @@ class CameraEngine(
     private val context: Context,
     private val preview: TextureView,
     private val onStatus: (String) -> Unit,
-    private val onCapture: (CaptureBundle) -> Unit
+    private val onCapture: (CaptureBundle) -> Unit,
+    captureDirectory: File? = null
 ) : TextureView.SurfaceTextureListener {
     private val manager = context.getSystemService(CameraManager::class.java)
     private val worker = HandlerThread("Camera2 control").apply { start() }
@@ -54,10 +58,11 @@ class CameraEngine(
     }
     private val ui = Handler(Looper.getMainLooper())
     private val writer = Executors.newSingleThreadExecutor()
-    private val store = StillStore(context)
+    private val store = StillStore(context,captureDirectory)
     @Volatile private var inventory: LensInventory? = null
     @Volatile private var desiredZoom = 0.6f
     @Volatile private var lens: Lens? = null
+    private var switchRequestedAt = 0L
     @Volatile private var renderer: LensRenderer? = null
     @Volatile private var shutterNs: Long? = null
     @Volatile private var sensitivity: Int? = null
@@ -100,7 +105,7 @@ class CameraEngine(
     private var rawResult: TotalCaptureResult? = null
     private var activeZoom = 0.6f
     @Volatile private var zoomChangedLensAt = 0L
-    private var lastRequestedUltra = true
+    private var lastRequestedRoute: String? = null
     private val reconcileZoom = Runnable { if (!released) reconcile() }
     private var previewSettings = PreviewSettings()
     private var thermalStatus = 0
@@ -206,14 +211,20 @@ class CameraEngine(
     internal fun nativeCameraFps() = nativeFps
     internal fun droppedPreviewFrames() = previewDrops
     internal fun activeCameraId() = lens?.id
+    internal fun minimumZoom() = inventory?.minimumZoom() ?: .6f
+    internal fun lensTransitionZooms() = inventory?.transitionZooms() ?: emptyList()
+    internal fun lensLabel() = inventory?.label(lens) ?: ""
+    internal fun logicalZoom() = inventory?.logical != null
     internal fun gpuName() = renderer?.gpu.orEmpty()
 
-    private class Series(val n:Int,val raw:Boolean,val lens:Lens,val zoom:Float,val crop:Float,val jpegOrientation:Int,val sidecar:Boolean) {
+    private class Series(val n:Int,val raw:Boolean,val lens:Lens,val zoom:Float,val crop:Float,val jpegOrientation:Int,val sidecar:Boolean,val onSaved: ((CaptureBundle) -> Unit)?) {
         val dateTaken = System.currentTimeMillis()
         val key = "$dateTaken-${UUID.randomUUID().toString().take(6)}"
         var next = 0
         val originals = arrayOfNulls<Uri>(n)
         var rawDone = !raw
+        var stillMetadataReady = false
+        var physicalVerified = false
         var finishing = false
         val started = SystemClock.elapsedRealtime()
     }
@@ -235,6 +246,7 @@ class CameraEngine(
         post {
             running = true
             inventory = LensInventory(manager)
+            desiredZoom = desiredZoom.coerceAtLeast(minimumZoom())
             File(context.filesDir, "camera2-diagnostics.txt").writeText(inventory!!.report())
             if (st != null) attach(st,w,h,d)
             reconcile()
@@ -282,7 +294,12 @@ class CameraEngine(
                     if (firstFramePending.compareAndSet(true,false)) camera.post {
                         if (created === renderer && announce && session!=null) {
                             announce = false
-                            lens?.let { status("${if (it.id==inventory?.ultra?.id) "Ultrawide" else "Main"} · ID ${it.id}") }
+                            val cameraId = activeCameraId() ?: lens?.id
+                            if (cameraId != null) {
+                                if (switchRequestedAt>0L) Log.i("A55Camera","First rendered frame pin=$cameraId elapsedMs=${SystemClock.uptimeMillis()-switchRequestedAt}")
+                                switchRequestedAt=0L
+                                status("${lensLabel()} · ID $cameraId")
+                            }
                         }
                     }
                 }.also {
@@ -326,11 +343,11 @@ class CameraEngine(
 
     fun setZoom(value: Float, settle: Boolean = true) {
         if (!value.isFinite()) return
-        val requested = value.coerceIn(0.6f,100f)
-        val ultra = usesUltrawide(requested)
-        if (ultra != lastRequestedUltra || settle) {
+        val requested = value.coerceIn(minimumZoom(),100f)
+        val route = inventory?.route(requested)?.id
+        if (route != lastRequestedRoute || settle) {
             zoomChangedLensAt = if (settle) 0L else SystemClock.uptimeMillis()
-            lastRequestedUltra = ultra
+            lastRequestedRoute = route
         }
         desiredZoom = requested
         camera.removeCallbacks(reconcileZoom)
@@ -339,7 +356,12 @@ class CameraEngine(
 
     private fun selected() = inventory?.route(desiredZoom)
     fun digitalCrop(): Float = selected()?.let { inventory?.crop(desiredZoom,it) } ?: 1f
-    fun fieldEquivalentMm():Float = selected()?.let { it.equivalent * (inventory?.crop(desiredZoom,it) ?: 1f) } ?: 0f
+    fun fieldEquivalentMm(zoom: Float = desiredZoom): Float {
+        val db = inventory ?: return 0f
+        val where = zoom.coerceIn(db.minimumZoom(),100f)
+        val route = db.route(where) ?: return 0f
+        return db.equivalent(where,route)
+    }
     fun exposureRange():IntRange = selected()?.c?.get(C.CONTROL_AE_COMPENSATION_RANGE)?.let { it.lower..it.upper } ?: 0..0
     fun exposureStep():Float = selected()?.c?.get(C.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
     fun isoRange():IntRange? = selected()?.takeIf { it.manual }?.c?.get(C.SENSOR_INFO_SENSITIVITY_RANGE)?.let { it.lower..it.upper }
@@ -355,8 +377,11 @@ class CameraEngine(
     }
     fun cameraFps():Float = renderer?.fps ?: 0f
     fun diagnostics():String = buildString {
-        appendLine("Active Camera2 ID ${lens?.id ?: "—"} · requested ${desiredZoom}× · 35 mm equivalent framing ${fieldEquivalentMm().roundToInt()} mm")
-        lens?.let { appendLine("Physical ${it.focal} mm · centered digital crop ${inventory?.crop(desiredZoom,it)}× · no physical telephoto") }
+        appendLine("Active ${lensLabel()} · Camera2 ID ${activeCameraId() ?: "—"} · requested ${desiredZoom}× · 35 mm equivalent framing ${fieldEquivalentMm().roundToInt()} mm")
+        lens?.let {
+            appendLine("Physical focal length ${it.focal} mm · application crop ${inventory?.crop(desiredZoom,it)}×")
+            appendLine("Camera2 session ${inventory?.cameraId(it)} · physically pinned ${inventory?.isPinned(it)==true}")
+        }
         appendLine("Preview ${cameraFps().roundToInt()} fps · measured ISO ${sensitivity ?: "—"} · exposure ${shutterNs ?: "—"} ns")
         append(inventory?.report() ?: "Camera characteristics pending")
     }
@@ -384,7 +409,17 @@ class CameraEngine(
                 return
             }
             status("Switching lenses")
-            closeCamera()
+            switchRequestedAt=SystemClock.uptimeMillis()
+            val opened=device
+            if (opened!=null && opened.id==db.cameraId(wanted)) {
+                clearReaders()
+                prepareLens(wanted)
+                activeZoom=desiredZoom
+                val frameZoom=activeZoom
+                val frameCrop=db.crop(frameZoom,wanted)
+                updateRenderer { it.crop=frameCrop; it.zoom=frameZoom }
+                try { configure(opened,wanted) } catch (e: Exception) { failed("Physical lens ${wanted.id}: ${e.message}") }
+            } else closeCamera()
             return
         }
         activeZoom=desiredZoom
@@ -395,16 +430,20 @@ class CameraEngine(
         open(wanted)
     }
 
-    @SuppressLint("MissingPermission")
-    private fun open(l:Lens) {
-        opening=true
+    private fun prepareLens(l: Lens) {
         lens=l
         focusArea=null; focusLocked=false; allowRaw=true
         nativeFirst=0; repeats=0; nativeFps=0f
         sourceWindow=0; sourceFrameCount=0; renderedFrames.set(0); previewDrops=0
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun open(l:Lens) {
+        opening=true
+        prepareLens(l)
         val epoch=++generation
         try {
-            manager.openCamera(l.id,object:CameraDevice.StateCallback(){
+            manager.openCamera(inventory!!.cameraId(l),object:CameraDevice.StateCallback(){
                 override fun onOpened(d:CameraDevice) {
                     opening=false
                     if (epoch!=generation || released || !running || target==null || selected()?.id!=l.id) {
@@ -476,24 +515,33 @@ class CameraEngine(
             },camera)
         }
         val gen=generation
-        d.createCaptureSession(outputs,object:CameraCaptureSession.StateCallback() {
+        val callback=object:CameraCaptureSession.StateCallback() {
             override fun onConfigured(s:CameraCaptureSession) {
-                if (gen!=generation || d!==device) { s.close(); return }
+                if (gen!=generation || d!==device || l!==lens || jpg!==jpeg) { s.close(); return }
                 session=s; announce=true
-                firstFramePending.set(true)
-                Log.i("A55Camera","session id=${l.id} jpeg=$size preview=${l.preview} zoom=$activeZoom")
+                firstFramePending.set(inventory?.isPinned(l)!=true)
+                Log.i("A55Camera","session id=${l.id} device=${d.id} jpeg=$size preview=${l.preview} zoom=$activeZoom")
                 repeatPreview()
             }
             override fun onConfigureFailed(s:CameraCaptureSession) {
                 s.close()
-                if (gen!=generation || d!==device) return
+                if (gen!=generation || d!==device || l!==lens || jpg!==jpeg) return
                 if (rawReader!=null) {
                     allowRaw=false; clearReaders()
                     try { configure(d,l) } catch (e:Exception) { failed("Camera session: ${e.message}") }
                 } else failed("Camera ${l.id} rejected preview/JPEG combination")
             }
-        },camera)
+        }
+        if (inventory?.isPinned(l)==true) {
+            val configurations=outputs.map { target -> OutputConfiguration(target).apply { setPhysicalCameraId(l.id) } }
+            d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR,configurations,
+                Executor { command -> camera.post(command) },callback))
+        } else d.createCaptureSession(outputs,callback,camera)
     }
+
+    private fun request(device: CameraDevice, template: Int, lens: Lens): R.Builder =
+        if (inventory?.isPinned(lens)==true) device.createCaptureRequest(template,setOf(lens.id))
+        else device.createCaptureRequest(template)
 
     private fun controls(b:R.Builder,l:Lens) {
         b.set(R.CONTROL_MODE,R.CONTROL_MODE_AUTO)
@@ -532,6 +580,11 @@ class CameraEngine(
             if (s!==session) return
             shutterNs=result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             sensitivity=result.get(CaptureResult.SENSOR_SENSITIVITY)
+            val selected=lens
+            if (selected!=null && announce && inventory?.isPinned(selected)==true) {
+                val physical=result.physicalCameraTotalResults[selected.id]
+                if (physical!=null && !firstFramePending.get()) firstFramePending.set(true)
+            }
             val timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
             if (nativeFirst == 0L) { nativeFirst=timestamp }
             repeats++
@@ -548,7 +601,7 @@ class CameraEngine(
     private fun repeatPreview(trigger:Boolean=false) {
         val d=device ?: return; val s=session ?: return; val l=lens ?: return
         try {
-            val b=d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            val b=request(d,CameraDevice.TEMPLATE_PREVIEW,l)
             b.addTarget(surface!!); controls(b,l)
             val fast = l.previewFps
             val desiredFps = videoOptions?.fps ?: fast?.upper
@@ -611,19 +664,20 @@ class CameraEngine(
         } else camera.postDelayed({ if (!released && epoch==focusEpoch) { focusArea=null; repeatPreview() } },3000)
     }
 
-    fun capture(count:Int=1,raw:Boolean=false,metadataSidecar:Boolean=false) = post {
+    fun capture(count:Int=1,raw:Boolean=false,metadataSidecar:Boolean=false,onSaved: ((CaptureBundle) -> Unit)? = null) = post {
         val s=session; val l=lens; val d=device; val reader=jpeg
         if (s==null || d==null || l==null || reader==null || announce || selected()?.id!=l.id) {
             status("Camera is switching or unavailable"); return@post
         }
         if (series!=null) { status("Capture in progress"); return@post }
+        val db=checkNotNull(inventory)
         val rotation = captureRotation.takeUnless { it == OrientationEventListener.ORIENTATION_UNKNOWN } ?: -display
         val orientation = (l.orientation + rotation + 360) % 360
-        val b=Series(count.coerceIn(1,8),raw && rawReader!=null,l,activeZoom,inventory!!.crop(activeZoom,l),orientation,metadataSidecar)
+        val b=Series(count.coerceIn(1,8),raw && rawReader!=null,l,activeZoom,db.crop(activeZoom,l),orientation,metadataSidecar,onSaved)
         series=b
         try {
             val requests=(0 until b.n).map { i ->
-                d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                request(d,CameraDevice.TEMPLATE_STILL_CAPTURE,l).apply {
                     addTarget(reader.surface)
                     if (b.raw && i==0) addTarget(rawReader!!.surface)
                     setTag(i); controls(this,l)
@@ -633,7 +687,14 @@ class CameraEngine(
             }
             s.captureBurst(requests,object:CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(cs:CameraCaptureSession,r:R,res:TotalCaptureResult) {
-                    if (series===b && b.raw && r.tag==0) { rawResult=res; saveRaw() }
+                    if (series!==b || r.tag!=0) return
+                    val physical=if (db.isPinned(l)) res.physicalCameraTotalResults[l.id] else res
+                    if (physical==null) { abortSeries("Missing physical capture result for lens ${l.id}"); return }
+                    Log.i("A55Camera","Still result id=${l.id} focal=${physical.get(CaptureResult.LENS_FOCAL_LENGTH)} mm")
+                    b.stillMetadataReady = true
+                    b.physicalVerified = true
+                    if (b.raw) { rawResult=physical; saveRaw() }
+                    finish(b)
                 }
                 override fun onCaptureFailed(cs:CameraCaptureSession,r:R,f:CaptureFailure) {
                     if (series===b) abortSeries("Capture failed (reason ${f.reason})")
@@ -685,7 +746,7 @@ class CameraEngine(
     }
 
     private fun finish(b:Series) {
-        if (b.finishing || !b.rawDone || b.originals.any { it==null }) return
+        if (b.finishing || !b.rawDone || !b.stillMetadataReady || b.originals.any { it==null }) return
         b.finishing=true
         writer.execute {
             try {
@@ -694,12 +755,12 @@ class CameraEngine(
                     store.crop(originals.first(),"Lens-${b.key}-${b.zoom}x-digital.jpg",b.crop,b.zoom,b.lens)
                 if (b.sidecar) runCatching { store.writeSidecar(b.key,b.dateTaken,b.lens,b.zoom,b.crop,originals,photo) }
                     .onFailure { Log.w("A55Camera","Capture saved but sidecar export failed",it) }
-                val bundle=CaptureBundle(originals,photo,b.crop,b.zoom,b.lens.id)
+                val bundle=CaptureBundle(originals,photo,b.crop,b.zoom,b.lens.id,b.key)
                 camera.post {
                     if (series===b) { series=null; reconcile() }
                     status("Saved ${b.n} original${if (b.n==1) "" else "s"}")
-                    Log.i("A55Camera","capture id=${b.lens.id} zoom=${b.zoom} crop=${b.crop} frames=${b.n} size=${b.lens.jpeg} durationMs=${SystemClock.elapsedRealtime()-b.started}")
-                    ui.post { if (!released) onCapture(bundle) }
+                    Log.i("A55Camera","capture id=${b.lens.id} logical=${inventory?.cameraId(b.lens)} verified=${b.physicalVerified} zoom=${b.zoom} crop=${b.crop} frames=${b.n} size=${b.lens.jpeg} durationMs=${SystemClock.elapsedRealtime()-b.started}")
+                    ui.post { if (!released) (b.onSaved ?: onCapture)(bundle) }
                 }
             } catch (e:Exception) { camera.post { if (series===b) abortSeries("Digital photo: ${e.message}") } }
         }

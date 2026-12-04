@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.luma.pixelsmoke" android:versionCode="1">
+ <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
+ <uses-permission android:name="android.permission.CAMERA"/>
+ <application android:label="Luma Camera Hardware Test" android:debuggable="true" android:theme="@android:style/Theme.Material.NoActionBar">
+ <activity android:name=".PixelProbe" android:exported="true"/>
+ </application>
+</manifest>

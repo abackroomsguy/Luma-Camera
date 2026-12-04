@@ -6,18 +6,30 @@ import android.graphics.*
 import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.provider.MediaStore
+import java.io.File
 import java.io.OutputStream
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-data class CaptureBundle(val originals: List<Uri>, val photo: Uri, val crop: Float, val zoom: Float, val cameraId: String)
+data class CaptureBundle(val originals: List<Uri>, val photo: Uri, val crop: Float, val zoom: Float, val cameraId: String, val captureId: String = "")
 
-internal class StillStore(private val context: Context) {
+internal class StillStore(private val context: Context, private val captureDirectory: File? = null) {
     private val media get() = context.contentResolver
 
     fun write(name: String, mime: String, after: (Uri)->Unit = {}, body: (OutputStream)->Unit): Uri {
+        captureDirectory?.let { directory ->
+            check(directory.isDirectory || directory.mkdirs())
+            val file = File(directory,name)
+            return try {
+                file.outputStream().use(body)
+                Uri.fromFile(file).also(after)
+            } catch (e: Throwable) {
+                file.delete()
+                throw e
+            }
+        }
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
             put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/A55 Lens")
@@ -42,7 +54,7 @@ internal class StillStore(private val context: Context) {
     }
 
     fun writeSidecar(key: String, dateTaken: Long, lens: Lens, zoom: Float, factor: Float,
-                     originals: List<Uri>, displayed: Uri) {
+                     originals: List<Uri>, displayed: Uri, nativeZoom: Float = 1f) {
         val first = originals.first()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val exif = requireNotNull(media.openInputStream(first)).use { ExifInterface(it) }
@@ -55,6 +67,7 @@ internal class StillStore(private val context: Context) {
             .put("exif_datetime_original",exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) ?: JSONObject.NULL)
             .put("camera2_id",lens.id).put("focal_length_mm",lens.focal.toDouble())
             .put("display_zoom",zoom.toDouble()).put("digital_crop",factor.toDouble())
+            .put("camera2_zoom_ratio",nativeZoom.toDouble())
             .put("jpeg_crop_ltrb",JSONArray(listOf(crop.left,crop.top,crop.right,crop.bottom)))
             .put("jpeg_dimensions",JSONArray(listOf(w,h)))
             .put("sensor_pixel_array",lens.c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let {
@@ -87,7 +100,7 @@ internal class StillStore(private val context: Context) {
         return Rect(left,top,left+cw,top+ch)
     }
 
-    fun crop(original: Uri, name: String, factor: Float, zoom: Float, lens: Lens): Uri {
+    fun crop(original: Uri, name: String, factor: Float, zoom: Float, lens: Lens, nativeZoom: Float = 1f): Uri {
         val source = requireNotNull(media.openInputStream(original)).use { ExifInterface(it) }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         requireNotNull(media.openInputStream(original)).use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -113,8 +126,8 @@ internal class StillStore(private val context: Context) {
                     exif.setAttribute(ExifInterface.TAG_IMAGE_UNIQUE_ID,name.removePrefix("Lens-").split("-",limit=3).take(2).joinToString("-"))
                     exif.setAttribute(ExifInterface.TAG_DIGITAL_ZOOM_RATIO, "${(factor*10000).roundToInt()}/10000")
                     exif.setAttribute("ImageDescription", String.format(Locale.US,
-                        "Camera2 ID %s; physical %.2f mm; digital crop %.4fx; simulated %.2fx; JPEG crop [%d,%d,%d,%d] of %dx%d; no AI",
-                        lens.id, lens.focal, factor, zoom, crop.left, crop.top, crop.right, crop.bottom,w,h))
+                        "Camera2 ID %s; physical %.2f mm; digital crop %.4fx; equivalent framing %.2fx; JPEG crop [%d,%d,%d,%d] of %dx%d; Camera2 zoom ratio %.4fx; no AI",
+                        lens.id, lens.focal, factor, zoom, crop.left, crop.top, crop.right, crop.bottom,w,h,nativeZoom))
                     exif.saveAttributes()
                 }
             }) { check(out.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
