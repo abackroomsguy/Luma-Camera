@@ -13,9 +13,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
+enum class CaptureRejectionReason { UNAVAILABLE, BUSY, INTERRUPTED, FAILED }
+data class CaptureRejection(val reason:CaptureRejectionReason, val message:String)
+
 data class CaptureBundle(val originals: List<Uri>, val photo: Uri, val crop: Float, val zoom: Float, val cameraId: String, val captureId: String = "",
     val computationalFrames:List<ComputationalFrame> = emptyList(), val orientationDegrees:Int=0,
-    val captureDiagnostics:String="", val rawOriginal:Uri?=null, val captureCancelled:Boolean=false)
+    val captureDiagnostics:String="", val rawOriginal:Uri?=null, val captureCancelled:Boolean=false, val rawMosaic:RawMosaic?=null)
 
 internal class StillStore(private val context: Context, private val captureDirectory: File? = null) {
     private val media get() = context.contentResolver

@@ -236,13 +236,16 @@ class CameraEngine(
     }
 
     private class Series(var n:Int,val raw:Boolean,val lens:Lens,val zoom:Float,val crop:Float,val jpegOrientation:Int,val sidecar:Boolean,val onSaved: ((CaptureBundle) -> Unit)?,
-                         val temporal:Temporal?,val requestedPlan:Boolean,val onReferenceSaved: ((Uri) -> Unit)?) {
+                         val temporal:Temporal?,val requestedPlan:Boolean,val onReferenceSaved: ((Uri) -> Unit)?,
+                         val developRaw:Boolean,val onRejected: ((CaptureRejection) -> Unit)?) {
         val dateTaken = System.currentTimeMillis()
         val key = "$dateTaken-${UUID.randomUUID().toString().take(6)}"
         var next = 0
         val originals = arrayOfNulls<Uri>(if(temporal!=null) 5 else n)
         var halZslRequested=false
         var rawUri:Uri?=null
+        var rawMosaic:RawMosaic?=null
+        var rawReason=""
         var rawDone = !raw
         var stillMetadataReady = false
         var physicalVerified = false
@@ -528,7 +531,9 @@ class CameraEngine(
     }
     private fun closeCamera() {
         generation++
-        if (series!=null) status("Capture interrupted; completed originals are saved")
+        series?.let { b ->
+            reject(b.onRejected,CaptureRejectionReason.INTERRUPTED,"Capture interrupted · completed originals are saved")
+        }
         series=null; announce=false
         clearReaders()
         device?.let { closing=true; it.close() }
@@ -749,21 +754,35 @@ class CameraEngine(
         finish(b)
     }
 
+    private fun reject(callback:((CaptureRejection)->Unit)?,reason:CaptureRejectionReason,message:String) {
+        status(message)
+        if(callback!=null) ui.post { callback(CaptureRejection(reason,message)) }
+    }
+
     fun capture(count:Int=1,raw:Boolean=false,metadataSidecar:Boolean=false,plan:ComputationalOptions?=null,
-                onReferenceSaved: ((Uri) -> Unit)?=null, onSaved: ((CaptureBundle) -> Unit)? = null) = post {
-        val l=lens
-        if (session==null || device==null || l==null || jpeg==null || announce || selected()?.id!=l.id) {
-            status("Camera is switching or unavailable"); return@post
+                onReferenceSaved: ((Uri) -> Unit)?=null, developRaw:Boolean=raw && plan!=null,
+                onCaptureRejected: ((CaptureRejection) -> Unit)?=null, onSaved: ((CaptureBundle) -> Unit)? = null) {
+        val accepted=!released && camera.post {
+            val l=lens
+            if (released || session==null || device==null || l==null || jpeg==null || announce || selected()?.id!=l.id) {
+                reject(onCaptureRejected,CaptureRejectionReason.UNAVAILABLE,"Camera is switching or unavailable")
+                return@post
+            }
+            if (series!=null) {
+                reject(onCaptureRejected,CaptureRejectionReason.BUSY,"Capture in progress")
+                return@post
+            }
+            val rotation=captureRotation.takeUnless { it==OrientationEventListener.ORIENTATION_UNKNOWN } ?: -display
+            val temporal=plan?.takeIf { yuvReader!=null && thermalStatus<android.os.PowerManager.THERMAL_STATUS_SEVERE &&
+                it.motion<=.68f }?.let(::Temporal)
+            val b=Series(if(plan!=null) 1 else count.coerceIn(1,8),raw && rawReader!=null,l,activeZoom,
+                inventory!!.crop(activeZoom,l),(l.orientation+rotation+360)%360,metadataSidecar,onSaved,temporal,
+                plan!=null,onReferenceSaved,developRaw,onCaptureRejected)
+            series=b
+            submitStills(b,0 until b.n,0f)
+            camera.postDelayed({ if(series===b && !b.finishing) abortSeries("Capture timed out") },30_000L)
         }
-        if (series!=null) { status("Capture in progress"); return@post }
-        val rotation=captureRotation.takeUnless { it==OrientationEventListener.ORIENTATION_UNKNOWN } ?: -display
-        val temporal=plan?.takeIf { yuvReader!=null && thermalStatus<android.os.PowerManager.THERMAL_STATUS_SEVERE &&
-            it.motion<=.68f }?.let(::Temporal)
-        val b=Series(if(plan!=null) 1 else count.coerceIn(1,8),raw && rawReader!=null,l,activeZoom,
-            inventory!!.crop(activeZoom,l),(l.orientation+rotation+360)%360,metadataSidecar,onSaved,temporal,plan!=null,onReferenceSaved)
-        series=b
-        submitStills(b,0 until b.n,0f)
-        camera.postDelayed({ if(series===b && !b.finishing) abortSeries("Capture timed out") },30_000L)
+        if(!accepted) reject(onCaptureRejected,CaptureRejectionReason.UNAVAILABLE,"Camera has closed")
     }
 
     private fun compensation(b:Series,delta:Float):Int {
@@ -783,7 +802,18 @@ class CameraEngine(
                 request(d,CameraDevice.TEMPLATE_STILL_CAPTURE,b.lens).apply {
                     addTarget(reader.surface)
                     if(t!=null) addTarget(checkNotNull(yuvReader).surface)
-                    if(b.raw && i==0) addTarget(rawReader!!.surface)
+                    if(b.raw && i==0) {
+                        addTarget(rawReader!!.surface)
+                        if(b.developRaw) {
+                            val keys=b.lens.c.availableCaptureRequestKeys
+                            if(R.STATISTICS_LENS_SHADING_MAP_MODE in keys &&
+                                b.lens.c.get(C.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES)?.contains(R.STATISTICS_LENS_SHADING_MAP_MODE_ON)==true)
+                                set(R.STATISTICS_LENS_SHADING_MAP_MODE,R.STATISTICS_LENS_SHADING_MAP_MODE_ON)
+                            if(R.STATISTICS_HOT_PIXEL_MAP_MODE in keys &&
+                                b.lens.c.get(C.STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES)?.contains(true)==true)
+                                set(R.STATISTICS_HOT_PIXEL_MAP_MODE,true)
+                        }
+                    }
                     setTag(i)
                     controls(this,b.lens)
                     if(!b.requestedPlan && b.n==1 && !b.raw && !torch && iso==null && time==null &&
@@ -937,15 +967,56 @@ class CameraEngine(
             rawImage=null; img.close(); abortSeries("RAW frame timestamp mismatch"); return
         }
         rawImage=null; rawResult=null
-        // Encode while the reader is owned by this camera thread.
-        try {
-            img.use { frame -> DngCreator(b.lens.c,res).use { creator ->
-                val o = when (b.jpegOrientation) { 90->6; 180->3; 270->8; else->1 }
-                creator.setOrientation(o)
-                b.rawUri=store.write("Lens-${b.key}.dng","image/x-adobe-dng") { creator.writeImage(it,frame) }
-            } }
-            b.rawDone=true; finish(b)
-        } catch(e:Exception) { abortSeries("DNG: ${e.message}") }
+        val size=android.util.Size(img.width,img.height)
+        val orientation=when(b.jpegOrientation) { 90 -> 6; 180 -> 3; 270 -> 8; else -> 1 }
+        // Keep the full RAW plane and its sensor margins for DNG. The local renderer applies its own active crop.
+        val budget=minOf(32L shl 20,Runtime.getRuntime().maxMemory()/8L)
+        val packed=if (b.developRaw && 2L*img.width*img.height<=budget) try {
+            packRaw16(img.planes[0].buffer,img.width,img.height,img.planes[0].rowStride,img.planes[0].pixelStride)
+        } catch(e:Exception) {
+            b.rawReason="local RAW copy unavailable (${e.javaClass.simpleName})";null
+        } catch(e:OutOfMemoryError) {
+            b.rawReason="local RAW memory budget exhausted";null
+        } else null
+
+        if(packed==null) {
+            if(b.developRaw && b.rawReason.isEmpty()) b.rawReason="local RAW skipped for memory budget"
+            try {
+                img.use { frame -> DngCreator(b.lens.c,res).use { creator ->
+                    creator.setOrientation(orientation)
+                    b.rawUri=store.write("Lens-${b.key}.dng","image/x-adobe-dng") { creator.writeImage(it,frame) }
+                } }
+                b.rawDone=true
+                finish(b)
+            } catch(e:Exception) { abortSeries("DNG: ${e.message}") }
+            return
+        }
+        img.close()
+        writer.execute {
+            try {
+                val dng=DngCreator(b.lens.c,res).use { creator ->
+                    creator.setOrientation(orientation)
+                    store.write("Lens-${b.key}.dng","image/x-adobe-dng") {
+                        creator.writeByteBuffer(it,size,packed.duplicate(),0L)
+                    }
+                }
+                var reason=""
+                val mosaic=try {
+                    CameraRawDevelopment.copy(packed.asReadOnlyBuffer().order(java.nio.ByteOrder.nativeOrder()),
+                        size.width,size.height,b.lens.c,res)
+                } catch(e:Exception) {
+                    reason="DNG saved, local RAW unavailable (${e.message})";null
+                } catch(e:OutOfMemoryError) {
+                    reason="DNG saved, local RAW memory budget exhausted";null
+                }
+                camera.post {
+                    if(series===b) {
+                        b.rawUri=dng;b.rawMosaic=mosaic;b.rawDone=true;b.rawReason=reason
+                        finish(b)
+                    }
+                }
+            } catch(e:Exception) { camera.post { if(series===b) abortSeries("DNG: ${e.message}") } }
+        }
     }
 
     private fun finish(b:Series) {
@@ -977,24 +1048,27 @@ class CameraEngine(
                 if(b.sidecar) runCatching {
                     store.writeSidecar(b.key,b.dateTaken,b.lens,b.zoom,b.crop,originals,photo,frames=frames,diagnostics=report)
                 }.onFailure { Log.w("A55Camera","Capture saved but sidecar export failed",it) }
-                lastAcquisition=report
-                Log.i("LumaAcquisition",report)
+                val captureReport=if(b.rawReason.isEmpty()) report else "$report · ${b.rawReason}"
+                lastAcquisition=captureReport
+                Log.i("LumaAcquisition",captureReport)
                 val bundle=CaptureBundle(originals,photo,b.crop,b.zoom,b.lens.id,b.key,frames,b.jpegOrientation,
-                    report,b.rawUri,temporal?.cancelled==true)
+                    captureReport,b.rawUri,temporal?.cancelled==true,if(temporal?.cancelled==true) null else b.rawMosaic)
                 camera.post {
-                    if (series===b) { series=null; reconcile() }
+                    if(series!==b) return@post
+                    series=null;reconcile()
                     status("Saved ${b.n} original${if (b.n==1) "" else "s"}")
                     Log.i("A55Camera","capture id=${b.lens.id} logical=${inventory?.cameraId(b.lens)} verified=${b.physicalVerified} zoom=${b.zoom} crop=${b.crop} frames=${b.n} size=${b.lens.jpeg} durationMs=${SystemClock.elapsedRealtime()-b.started}")
-                    ui.post { if (!released) (b.onSaved ?: onCapture)(bundle) }
+                    ui.post { (b.onSaved ?: onCapture)(bundle) }
                 }
             } catch (e:Exception) { camera.post { if (series===b) abortSeries("Digital photo: ${e.message}") } }
         }
     }
 
     private fun abortSeries(reason:String) {
+        val b=series ?: return
         series=null
         rawImage?.close(); rawImage=null; rawResult=null
-        status(reason)
+        reject(b.onRejected,CaptureRejectionReason.FAILED,reason)
         // Retire this reader so a late JPEG cannot enter the next burst.
         closeCamera()
         reconcile()

@@ -14,6 +14,12 @@ Smart chooses two or three frames for most scenes. Maximum and Night can collect
 
 A single non-RAW, automatic, flash-off Instant request can set the HAL's zero-shutter-lag hint when the control and a reprocessing capability are advertised. This only requests HAL behavior. Luma does not implement its own preview RAW ring. The A55 exposed neither YUV nor private reprocessing on this build. No supported ZSL or RAW path was demonstrated on this device. DNG writing and sensor RAW development require hardware and stream support.
 
+### RAW handoff
+
+For a local RAW development request, Luma packs the full RAW16 plane once, preserving sensor margins and removing row padding. The size limit is the smaller of one-eighth of the runtime heap and 32 MiB. The camera image is then released. A worker writes the unmodified DNG from that plane before preparing a local mosaic with matching physical capture metadata. Optional lens shading and hot-pixel result maps are requested only when supported. If the optional mosaic exceeds the budget or lacks usable calibration, the stored DNG remains available. Oversized captures retain the camera-image DNG writer instead of allocating a second full sensor buffer. The Samsung A55 exposes no RAW output for an end-to-end sensor check.
+
+Each shutter request accepts its own completion and rejection callbacks. Both dispatch on the UI thread. A submitted request receives one terminal outcome even if another shutter is pressed, the session goes away, or the image writer fails. Previously published originals remain in storage after an interruption.
+
 ## Reproducing the hardware check
 
 From the repository root, run `tests/acquisition/run.sh /tmp/luma-acquisition-report` with the same SDK cache and JDK used for the APK build. This test targets only Galaxy A55 serial `RZCX90L84PH` and holds `/tmp/a55-adb.lock` throughout install, launch, capture, and measurement. Its disposable stills live in the private probe cache. It verifies physical IDs, full-resolution JPEG dimensions, YUV byte counts and timestamps, cancellation, instant fallback, reference publication and metadata, then deletes the test captures.

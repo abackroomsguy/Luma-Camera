@@ -19,6 +19,9 @@ class AcquisitionProbe:Activity() {
     private var armed=true
     private var started=0L
     private var firstSavedMs=-1L
+    private var busyResponses=0
+    private var unavailableResponses=0
+    private var interruptedResponses=0
     private val zooms=floatArrayOf(1f,2f,2f,2f,1.99f)
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
@@ -33,6 +36,10 @@ class AcquisitionProbe:Activity() {
             }
             if(step==3 && msg.startsWith("Acquiring 2/")) engine.cancelComputationalCapture()
         },::captured,File(cacheDir,"owned"))
+        engine.capture(onCaptureRejected={ rejected ->
+            check(rejected.reason==CaptureRejectionReason.UNAVAILABLE && Looper.myLooper()==Looper.getMainLooper())
+            unavailableResponses++
+        }) { error("Unavailable camera resolved as a successful capture") }
         engine.setComputationalEnabled(true)
         engine.setZoom(zooms.first())
     }
@@ -49,7 +56,11 @@ class AcquisitionProbe:Activity() {
         engine.capture(plan=plan,metadataSidecar=step<2,onReferenceSaved={
             check(Looper.myLooper()==Looper.getMainLooper())
             firstSavedMs=SystemClock.elapsedRealtime()-started
-        })
+        },onCaptureRejected={ error("Unexpected shutter rejection $it") })
+        if(step==0) engine.capture(onCaptureRejected={ rejected ->
+            check(rejected.reason==CaptureRejectionReason.BUSY && Looper.myLooper()==Looper.getMainLooper())
+            busyResponses++
+        }) { error("Busy shutter completed twice") }
     }
     private fun captured(b:CaptureBundle) {
         try {
@@ -76,8 +87,16 @@ class AcquisitionProbe:Activity() {
             File(b.photo.path!!).delete()
             if(++step==zooms.size) {
                 File(filesDir,"summary.txt").writeText(engine.diagnostics())
-                Log.i("LumaAcquireTest","PASS acquisition, cancellation, fallback and backwards lens routing")
-                finish()
+                engine.capture(onCaptureRejected={ rejected ->
+                    check(rejected.reason==CaptureRejectionReason.INTERRUPTED && Looper.myLooper()==Looper.getMainLooper())
+                    interruptedResponses++
+                    ui.postDelayed({
+                        check(unavailableResponses==1 && busyResponses==1 && interruptedResponses==1)
+                        Log.i("LumaAcquireTest","PASS acquisition, cancellation, fallback, backward routing and one terminal callback for unavailable/busy/interrupted requests")
+                        finish()
+                    },550)
+                }) { error("Interrupted shutter completed twice") }
+                engine.stop()
                 return
             }
             if(step==4) engine.setComputationalEnabled(false)
