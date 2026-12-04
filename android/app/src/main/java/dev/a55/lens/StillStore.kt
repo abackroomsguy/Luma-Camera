@@ -13,7 +13,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-data class CaptureBundle(val originals: List<Uri>, val photo: Uri, val crop: Float, val zoom: Float, val cameraId: String, val captureId: String = "")
+data class CaptureBundle(val originals: List<Uri>, val photo: Uri, val crop: Float, val zoom: Float, val cameraId: String, val captureId: String = "",
+    val computationalFrames:List<ComputationalFrame> = emptyList(), val orientationDegrees:Int=0,
+    val captureDiagnostics:String="", val rawOriginal:Uri?=null, val captureCancelled:Boolean=false)
 
 internal class StillStore(private val context: Context, private val captureDirectory: File? = null) {
     private val media get() = context.contentResolver

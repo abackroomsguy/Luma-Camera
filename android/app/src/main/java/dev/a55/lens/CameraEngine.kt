@@ -89,6 +89,12 @@ class CameraEngine(
     private var surface: Surface? = null
     private var jpeg: ImageReader? = null
     private var rawReader: ImageReader? = null
+    private var yuvReader: ImageReader? = null
+    private var computationalEnabled=false
+    private var configuredForComputational=false
+    private val rejectedYuv=mutableSetOf<String>()
+    @Volatile private var lastAcquisition="No completed capture"
+    @Volatile private var characteristicReport="Camera characteristics pending"
     @Volatile private var allowRaw = true
     private var announce = false
     private var generation = 0
@@ -217,11 +223,25 @@ class CameraEngine(
     internal fun logicalZoom() = inventory?.logical != null
     internal fun gpuName() = renderer?.gpu.orEmpty()
 
-    private class Series(val n:Int,val raw:Boolean,val lens:Lens,val zoom:Float,val crop:Float,val jpegOrientation:Int,val sidecar:Boolean,val onSaved: ((CaptureBundle) -> Unit)?) {
+    private class Temporal(val options:ComputationalOptions) {
+        val metadata=mutableMapOf<Long,Pair<Int,CaptureResult>>()
+        val incoming=mutableMapOf<Long,ComputationalFrame>()
+        val frames=sortedMapOf<Int,ComputationalFrame>()
+        var schedule:List<Float>?=null
+        var submitted=0
+        var waiting=false
+        var cancelled=false
+        var fallback=""
+        var lastComp:Int?=null
+    }
+
+    private class Series(var n:Int,val raw:Boolean,val lens:Lens,val zoom:Float,val crop:Float,val jpegOrientation:Int,val sidecar:Boolean,val onSaved: ((CaptureBundle) -> Unit)?,
+                         val temporal:Temporal?,val requestedPlan:Boolean,val onReferenceSaved: ((Uri) -> Unit)?) {
         val dateTaken = System.currentTimeMillis()
         val key = "$dateTaken-${UUID.randomUUID().toString().take(6)}"
         var next = 0
-        val originals = arrayOfNulls<Uri>(n)
+        val originals = arrayOfNulls<Uri>(if(temporal!=null) 5 else n)
+        var rawUri:Uri?=null
         var rawDone = !raw
         var stillMetadataReady = false
         var physicalVerified = false
@@ -245,9 +265,13 @@ class CameraEngine(
         val w = preview.width; val h = preview.height; val d = displayDegrees()
         post {
             running = true
-            inventory = LensInventory(manager)
+            if(inventory==null) {
+                val discovered=LensInventory(manager)
+                characteristicReport=discovered.report()
+                inventory=discovered
+                File(context.filesDir, "camera2-diagnostics.txt").writeText(characteristicReport)
+            }
             desiredZoom = desiredZoom.coerceAtLeast(minimumZoom())
-            File(context.filesDir, "camera2-diagnostics.txt").writeText(inventory!!.report())
             if (st != null) attach(st,w,h,d)
             reconcile()
         }
@@ -384,7 +408,9 @@ class CameraEngine(
             appendLine("Camera2 session ${inventory?.cameraId(it)} · physically pinned ${inventory?.isPinned(it)==true}")
         }
         appendLine("Preview ${cameraFps().roundToInt()} fps · measured ISO ${sensitivity ?: "—"} · exposure ${shutterNs ?: "—"} ns")
-        append(inventory?.report() ?: "Camera characteristics pending")
+        appendLine("Last acquisition: $lastAcquisition")
+        appendLine("Compute: ${gpuName()} · ${previewStats().backend}")
+        append(characteristicReport)
     }
 
     fun setExposure(steps:Int) = post { ev=steps; repeatPreview() }
@@ -398,6 +424,13 @@ class CameraEngine(
         if (!running || renderer==null || released) return
         // Drain a burst before changing its stream configuration.
         if (series != null) return
+        val currentDevice=device
+        val currentLens=lens
+        if(currentDevice!=null && currentLens!=null && session!=null && configuredForComputational!=computationalEnabled) {
+            clearReaders()
+            try { configure(currentDevice,currentLens) } catch(e:Exception) { failed("Session: ${e.message}") }
+            return
+        }
         val wanted = selected()
         if (wanted==null) {
             closeCamera(); status("Required ${if (usesUltrawide(desiredZoom)) "ultrawide" else "main"} camera unavailable"); return
@@ -481,6 +514,7 @@ class CameraEngine(
         session?.close(); session=null
         rawImage?.close(); rawImage=null; rawResult=null
         jpeg?.close(); jpeg=null
+        yuvReader?.close(); yuvReader=null
         rawReader?.close(); rawReader=null
         firstFramePending.set(false)
         updateRenderer { it.disconnect() }
@@ -506,6 +540,13 @@ class CameraEngine(
         val jpg=ImageReader.newInstance(size.width,size.height,ImageFormat.JPEG,3)
         jpeg=jpg; jpg.setOnImageAvailableListener({ reader -> consumeJpeg(reader) },camera)
         val outputs=mutableListOf(p,jpg.surface)
+        configuredForComputational=computationalEnabled
+        if (computationalEnabled && l.id !in rejectedYuv) l.computationalSize?.let { size ->
+            val ir=ImageReader.newInstance(size.width,size.height,ImageFormat.YUV_420_888,2)
+            yuvReader=ir
+            outputs.add(ir.surface)
+            ir.setOnImageAvailableListener({ reader -> consumeComputational(reader) },camera)
+        }
         if (allowRaw) l.raw?.let { raw ->
             val ir=ImageReader.newInstance(raw.width,raw.height,ImageFormat.RAW_SENSOR,2)
             rawReader=ir; outputs.add(ir.surface)
@@ -527,17 +568,30 @@ class CameraEngine(
             override fun onConfigureFailed(s:CameraCaptureSession) {
                 s.close()
                 if (gen!=generation || d!==device || l!==lens || jpg!==jpeg) return
-                if (rawReader!=null) {
+                if (yuvReader!=null) {
+                    rejectedYuv.add(l.id)
+                    status("Computational YUV unavailable with this stream combination · using original JPEG")
+                    clearReaders()
+                    try { configure(d,l) } catch(e:Exception) { failed("Camera session: ${e.message}") }
+                } else if (rawReader!=null) {
                     allowRaw=false; clearReaders()
                     try { configure(d,l) } catch (e:Exception) { failed("Camera session: ${e.message}") }
                 } else failed("Camera ${l.id} rejected preview/JPEG combination")
             }
         }
-        if (inventory?.isPinned(l)==true) {
-            val configurations=outputs.map { target -> OutputConfiguration(target).apply { setPhysicalCameraId(l.id) } }
-            d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR,configurations,
-                Executor { command -> camera.post(command) },callback))
-        } else d.createCaptureSession(outputs,callback,camera)
+        try {
+            if (inventory?.isPinned(l)==true) {
+                val configurations=outputs.map { target -> OutputConfiguration(target).apply { setPhysicalCameraId(l.id) } }
+                d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR,configurations,
+                    Executor { command -> camera.post(command) },callback))
+            } else d.createCaptureSession(outputs,callback,camera)
+        } catch(e:Exception) {
+            if (yuvReader==null) throw e
+            rejectedYuv.add(l.id)
+            status("Optional YUV session rejected · retaining JPEG")
+            clearReaders()
+            configure(d,l)
+        }
     }
 
     private fun request(device: CameraDevice, template: Int, lens: Lens): R.Builder =
@@ -671,48 +725,172 @@ class CameraEngine(
         } else camera.postDelayed({ if (!released && epoch==focusEpoch) { focusArea=null; repeatPreview() } },3000)
     }
 
-    fun capture(count:Int=1,raw:Boolean=false,metadataSidecar:Boolean=false,onSaved: ((CaptureBundle) -> Unit)? = null) = post {
-        val s=session; val l=lens; val d=device; val reader=jpeg
-        if (s==null || d==null || l==null || reader==null || announce || selected()?.id!=l.id) {
+    fun setComputationalEnabled(enabled:Boolean) = post {
+        if(computationalEnabled!=enabled) { computationalEnabled=enabled;reconcile() }
+    }
+
+    fun cancelComputationalCapture() = post {
+        val b=series ?: return@post
+        val t=b.temporal ?: return@post
+        if(b.finishing) return@post
+        t.cancelled=true
+        t.waiting=false
+        b.n=t.submitted.coerceAtLeast(1)
+        repeatPreview()
+        status("Cancelling burst · keeping captured originals")
+        finish(b)
+    }
+
+    fun capture(count:Int=1,raw:Boolean=false,metadataSidecar:Boolean=false,plan:ComputationalOptions?=null,
+                onReferenceSaved: ((Uri) -> Unit)?=null, onSaved: ((CaptureBundle) -> Unit)? = null) = post {
+        val l=lens
+        if (session==null || device==null || l==null || jpeg==null || announce || selected()?.id!=l.id) {
             status("Camera is switching or unavailable"); return@post
         }
         if (series!=null) { status("Capture in progress"); return@post }
-        val db=checkNotNull(inventory)
-        val rotation = captureRotation.takeUnless { it == OrientationEventListener.ORIENTATION_UNKNOWN } ?: -display
-        val orientation = (l.orientation + rotation + 360) % 360
-        val b=Series(count.coerceIn(1,8),raw && rawReader!=null,l,activeZoom,db.crop(activeZoom,l),orientation,metadataSidecar,onSaved)
+        val rotation=captureRotation.takeUnless { it==OrientationEventListener.ORIENTATION_UNKNOWN } ?: -display
+        val temporal=plan?.takeIf { yuvReader!=null && thermalStatus<android.os.PowerManager.THERMAL_STATUS_SEVERE &&
+            it.motion<=.68f }?.let(::Temporal)
+        val b=Series(if(plan!=null) 1 else count.coerceIn(1,8),raw && rawReader!=null,l,activeZoom,
+            inventory!!.crop(activeZoom,l),(l.orientation+rotation+360)%360,metadataSidecar,onSaved,temporal,plan!=null,onReferenceSaved)
         series=b
+        submitStills(b,0 until b.n,0f)
+        camera.postDelayed({ if(series===b && !b.finishing) abortSeries("Capture timed out") },30_000L)
+    }
+
+    private fun compensation(b:Series,delta:Float):Int {
+        val step=b.lens.c.get(C.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: return ev
+        val bounds=b.lens.c.get(C.CONTROL_AE_COMPENSATION_RANGE) ?: return ev
+        return if(step>0f) bounds.clamp(ev+(delta/step).roundToInt()) else ev
+    }
+
+    private fun submitStills(b:Series,indices:IntRange,delta:Float) {
+        val d=device ?: return
+        val cs=session ?: return
+        val reader=jpeg ?: return
+        val t=b.temporal
         try {
-            val requests=(0 until b.n).map { i ->
-                request(d,CameraDevice.TEMPLATE_STILL_CAPTURE,l).apply {
+            val comp=compensation(b,delta)
+            val requests=indices.map { i ->
+                request(d,CameraDevice.TEMPLATE_STILL_CAPTURE,b.lens).apply {
                     addTarget(reader.surface)
-                    if (b.raw && i==0) addTarget(rawReader!!.surface)
-                    setTag(i); controls(this,l)
-                    set(R.JPEG_ORIENTATION,orientation)
+                    if(t!=null) addTarget(checkNotNull(yuvReader).surface)
+                    if(b.raw && i==0) addTarget(rawReader!!.surface)
+                    setTag(i)
+                    controls(this,b.lens)
+                    if(t!=null && delta!=0f) set(R.CONTROL_AE_EXPOSURE_COMPENSATION,comp)
+                    set(R.JPEG_ORIENTATION,b.jpegOrientation)
                     set(R.JPEG_QUALITY,96.toByte())
                 }.build()
             }
-            s.captureBurst(requests,object:CameraCaptureSession.CaptureCallback() {
-                override fun onCaptureCompleted(cs:CameraCaptureSession,r:R,res:TotalCaptureResult) {
-                    if (series!==b || r.tag!=0) return
-                    val physical=if (db.isPinned(l)) res.physicalCameraTotalResults[l.id] else res
-                    if (physical==null) { abortSeries("Missing physical capture result for lens ${l.id}"); return }
-                    Log.i("A55Camera","Still result id=${l.id} focal=${physical.get(CaptureResult.LENS_FOCAL_LENGTH)} mm")
-                    b.stillMetadataReady = true
-                    b.physicalVerified = true
-                    if (b.raw) { rawResult=physical; saveRaw() }
+            cs.captureBurst(requests,object:CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(session:CameraCaptureSession,r:R,res:TotalCaptureResult) {
+                    if(series!==b) return
+                    val index=r.tag as Int
+                    val result=if(inventory?.isPinned(b.lens)==true) res.physicalCameraTotalResults[b.lens.id] else res
+                    if(result==null) { abortSeries("Missing physical result on lens ${b.lens.id}");return }
+                    val timestamp=result.get(CaptureResult.SENSOR_TIMESTAMP)
+                    if(t!=null && timestamp!=null) t.metadata[timestamp]=index to result
+                    if(index==0) {
+                        b.stillMetadataReady=true;b.physicalVerified=true
+                        Log.i("A55Camera","Still result id=${b.lens.id} focal=${result.get(CaptureResult.LENS_FOCAL_LENGTH)} mm")
+                        if(b.raw) { rawResult=result;saveRaw() }
+                    }
                     finish(b)
                 }
-                override fun onCaptureFailed(cs:CameraCaptureSession,r:R,f:CaptureFailure) {
-                    if (series===b) abortSeries("Capture failed (reason ${f.reason})")
+                override fun onCaptureFailed(session:CameraCaptureSession,r:R,f:CaptureFailure) {
+                    if(series===b) abortSeries("Capture failed (reason ${f.reason})")
                 }
-                override fun onCaptureSequenceAborted(cs:CameraCaptureSession,id:Int) {
-                    if (series===b) abortSeries("Capture sequence interrupted")
+                override fun onCaptureSequenceAborted(session:CameraCaptureSession,id:Int) {
+                    if(series===b) abortSeries("Capture sequence interrupted")
                 }
             },camera)
-            status("Capturing ${b.n} frame${if(b.n==1) "" else "s"}")
-            camera.postDelayed({ if (series===b && !b.finishing) abortSeries("Capture timed out") },30_000L)
+            if(t!=null) {
+                t.submitted=indices.last+1
+                t.waiting=false
+                t.lastComp=comp
+                val index=indices.last
+                camera.postDelayed({
+                    if(series===b && !b.finishing && t.submitted==index+1 && index !in t.frames) {
+                        t.fallback="YUV or matching sensor metadata unavailable"
+                        b.n=t.submitted
+                        repeatPreview();finish(b)
+                    }
+                },3500)
+            }
+            status(if(t==null) "Capturing ${b.n} frame${if(b.n==1) "" else "s"}" else if(indices.first==0) "Acquiring reference · YUV" else "Acquiring ${indices.last+1}/${b.n} · YUV")
         } catch(e:Exception) { abortSeries("Capture: ${e.message}") }
+    }
+
+    private fun consumeComputational(reader:ImageReader) {
+        if(reader!==yuvReader) return
+        val img=reader.acquireNextImage() ?: return
+        img.use {
+            val b=series ?: return
+            val t=b.temporal ?: return
+            if (t.fallback.isNotEmpty() || t.cancelled) return
+            try {
+                t.incoming[it.timestamp]=copyYuv(it)
+            } catch(e:Exception) { t.fallback="YUV copy: ${e.message}";b.n=t.submitted }
+            finish(b)
+        }
+    }
+
+    /** Each temporal request receives its actual Image plus physical result before another is issued. */
+    private fun advanceTemporal(b:Series,t:Temporal):Boolean {
+        for (timestamp in t.metadata.keys.toList()) {
+            val plane=t.incoming.remove(timestamp) ?: continue
+            val (index,result)=t.metadata.remove(timestamp)!!
+            t.frames[index]=plane.copy(exposureNs=result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L,
+                iso=result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0,
+                compensation=result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0)
+        }
+        if(t.cancelled || t.fallback.isNotEmpty()) return true
+        val base=t.frames[0] ?: return false
+        if(t.schedule==null) {
+            val range=b.lens.c.get(C.CONTROL_AE_COMPENSATION_RANGE)
+            val canBracket=range!=null && range.upper>range.lower && !focusLocked && iso==null && time==null
+            t.schedule=exposureSchedule(base,t.options,thermalStatus,canBracket)
+            b.n=t.schedule!!.size
+        }
+        if(t.waiting || t.frames.size<t.submitted) return false
+        if(t.submitted>=b.n) return true
+        val index=t.submitted
+        val delta=t.schedule!![index]
+        val comp=compensation(b,delta)
+        if(t.lastComp==comp) {
+            submitStills(b,index..index,delta)
+        } else {
+            // AE compensation needs several preview frames on LIMITED cameras. Use measured
+            // exposure in the final still, even if AE reports convergence early or times out.
+            val d=device ?: return false
+            val cs=session ?: return false
+            t.waiting=true
+            val fire=Runnable {
+                if(series===b && t.waiting && !t.cancelled && t.submitted==index)
+                    submitStills(b,index..index,delta)
+            }
+            try {
+                val preview=request(d,CameraDevice.TEMPLATE_PREVIEW,b.lens).apply {
+                    addTarget(checkNotNull(surface))
+                    controls(this,b.lens)
+                    set(R.CONTROL_AE_EXPOSURE_COMPENSATION,comp)
+                }.build()
+                var observed=0
+                cs.setRepeatingRequest(preview,object:CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(session:CameraCaptureSession,r:R,result:TotalCaptureResult) {
+                        meter.onCaptureCompleted(session,r,result)
+                        if(result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)!=comp) return
+                        observed++
+                        val state=result.get(CaptureResult.CONTROL_AE_STATE)
+                        if(observed>=3 && (state==CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                            state==CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED)) fire.run()
+                    }
+                },camera)
+                camera.postDelayed(fire,950)
+            } catch(e:Exception) { fire.run() }
+        }
+        return false
     }
 
     private fun consumeJpeg(reader:ImageReader) {
@@ -728,6 +906,7 @@ class CameraEngine(
         writer.execute {
             try {
                 val uri=store.write("Lens-${b.key}-original-${index+1}.jpg","image/jpeg") { it.write(bytes) }
+                if(index==0 && b.onReferenceSaved!=null) ui.post { if(!released) b.onReferenceSaved.invoke(uri) }
                 camera.post { if (series===b) { b.originals[index]=uri; finish(b) } }
             } catch(e:Exception) { camera.post { if (series===b) abortSeries("Save: ${e.message}") } }
         }
@@ -746,14 +925,18 @@ class CameraEngine(
             img.use { frame -> DngCreator(b.lens.c,res).use { creator ->
                 val o = when (b.jpegOrientation) { 90->6; 180->3; 270->8; else->1 }
                 creator.setOrientation(o)
-                store.write("Lens-${b.key}.dng","image/x-adobe-dng") { creator.writeImage(it,frame) }
+                b.rawUri=store.write("Lens-${b.key}.dng","image/x-adobe-dng") { creator.writeImage(it,frame) }
             } }
             b.rawDone=true; finish(b)
         } catch(e:Exception) { abortSeries("DNG: ${e.message}") }
     }
 
     private fun finish(b:Series) {
-        if (b.finishing || !b.rawDone || !b.stillMetadataReady || b.originals.any { it==null }) return
+        if (b.finishing) return
+        val temporal=b.temporal
+        if (temporal!=null && !advanceTemporal(b,temporal)) return
+        if (!b.rawDone || !b.stillMetadataReady || (0 until b.n).any { b.originals[it]==null }) return
+        if(temporal!=null) repeatPreview()
         b.finishing=true
         writer.execute {
             try {
@@ -762,7 +945,23 @@ class CameraEngine(
                     store.crop(originals.first(),"Lens-${b.key}-${b.zoom}x-digital.jpg",b.crop,b.zoom,b.lens)
                 if (b.sidecar) runCatching { store.writeSidecar(b.key,b.dateTaken,b.lens,b.zoom,b.crop,originals,photo) }
                     .onFailure { Log.w("A55Camera","Capture saved but sidecar export failed",it) }
-                val bundle=CaptureBundle(originals,photo,b.crop,b.zoom,b.lens.id,b.key)
+                val frames=if(temporal!=null && !temporal.cancelled) temporal.frames.values.toList() else emptyList()
+                val source=when {
+                    temporal?.cancelled==true -> "cancelled · originals retained"
+                    temporal?.fallback?.isNotEmpty()==true -> temporal.fallback
+                    frames.isNotEmpty() -> "YUV_420_888 ${frames.first().width}×${frames.first().height}"
+                    b.requestedPlan -> "single JPEG fallback (stream, motion or thermal constraint)"
+                    else -> "camera JPEG"
+                }
+                val interval=if(frames.size>1) frames.last().timestampNs-frames.first().timestampNs else 0L
+                val rate=if(interval>0L) java.lang.String.format(java.util.Locale.US,"%.2f fps",1e9*(frames.size-1)/interval) else "unmeasured"
+                val report="$source · camera ${b.lens.id} · ${originals.size} JPEG / ${frames.size} YUV · " +
+                    "measured sensor burst $rate · exposures ns/ISO ${frames.joinToString { "${it.exposureNs}/${it.iso}" }} · " +
+                    "acquisition + original storage ${SystemClock.elapsedRealtime()-b.started} ms"
+                lastAcquisition=report
+                Log.i("LumaAcquisition",report)
+                val bundle=CaptureBundle(originals,photo,b.crop,b.zoom,b.lens.id,b.key,frames,b.jpegOrientation,
+                    report,b.rawUri,temporal?.cancelled==true)
                 camera.post {
                     if (series===b) { series=null; reconcile() }
                     status("Saved ${b.n} original${if (b.n==1) "" else "s"}")
