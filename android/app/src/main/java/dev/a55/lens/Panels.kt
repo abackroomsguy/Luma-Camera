@@ -67,6 +67,7 @@ internal class Panels(private val a:CameraActivity) {
         row(body,"Capture metadata sidecars",onOff(prefs.getBoolean("captureSidecars",false))){
             toggle("captureSidecars",false);settings()
         }
+        row(body,"Video settings","›"){videoSettings(::settings)}
         section(body,"Desktop processing")
         row(body,"Paired desktop",if(a.desktop.paired)a.desktop.address else "Pair device"){pairing()}
         if (a.desktop.paired) row(body,"Away address",a.desktop.awayAddress.ifBlank { "Set address" }){awayAddress()}
@@ -82,6 +83,53 @@ internal class Panels(private val a:CameraActivity) {
     private fun choice(title:String,names:List<String>,selected:Int,back:(()->Unit)?,action:(Int)->Unit){
         page(title,back){body->names.forEachIndexed{i,name->row(body,name,if(i==selected)"●" else "",{action(i)})}}
     }
+    fun videoSettings(back:(()->Unit)?=null): LinearLayout = page("Video settings",back) { body ->
+        val options = a.videoOptions()
+        val editing = !a.videoBusy
+        section(body,"Recording")
+        row(body,"Resolution","${options.resolution}p",if (editing) ({
+            val resolutions=listOf(720,1080)
+            choice("Video resolution",resolutions.map{"${it}p"},resolutions.indexOf(options.resolution),
+                {videoSettings(back)}) { index ->
+                prefs.edit().putInt("videoResolution",resolutions[index]).apply()
+                a.updateVideoSettings()
+                videoSettings(back)
+            }
+        }) else null)
+        row(body,"Frame rate","${options.fps} fps",if (editing) ({
+            val rates=listOf(24,30)
+            choice("Video frame rate",rates.map{"$it fps"},rates.indexOf(options.fps),{videoSettings(back)}) { index ->
+                prefs.edit().putInt("videoFps",rates[index]).apply()
+                a.updateVideoSettings()
+                videoSettings(back)
+            }
+        }) else null)
+        row(body,"Microphone",onOff(options.sound),if (editing) ({
+            toggle("videoMic",true)
+            videoSettings(back)
+        }) else null)
+        section(body,"Monitoring")
+        row(body,"Zebras",if(options.zebra==0) "Off" else "${options.zebra}%"){
+            val levels=listOf(0,70,80,90,95,100)
+            choice("Zebra threshold",levels.map{if(it==0)"Off" else "$it%"},levels.indexOf(options.zebra),
+                {videoSettings(back)}) { index ->
+                prefs.edit().putInt("videoZebra",levels[index]).apply()
+                a.updateVideoSettings()
+                videoSettings(back)
+            }
+        }
+        row(body,"False color",onOff(options.falseColor)){
+            toggle("videoFalseColor",false);a.updateVideoSettings();videoSettings(back)
+        }
+        row(body,"Horizon lock",onOff(options.horizon)){
+            toggle("videoHorizon",false);a.updateVideoSettings();videoSettings(back)
+        }
+        row(body,"Landscape lock",onOff(options.landscape),if (editing) ({
+            toggle("videoLandscape",false);a.updateVideoSettings();videoSettings(back)
+        }) else null)
+        paragraph(body,"Zebras and false color appear in the finder only. Horizon lock levels small tilts with a changing crop.")
+    }
+
     fun localPreview(back:(()->Unit)?=null): LinearLayout = page("AI preview",back) { body ->
         val active = prefs.getString("localPreview","OFF")
         for (mode in PreviewMode.entries) {
@@ -155,7 +203,8 @@ internal class Panels(private val a:CameraActivity) {
             section(body,"Local network")
             found=row(body,"Discovered desktop","Searching…"){if(found.tag!=null)host.setText(found.tag.toString())}
             host=field(body,"IP address or host:port",a.desktop.address)
-            section(body,"Verify desktop identity")
+            row(body,"Scan pairing QR","›"){a.scanPairingCode()}
+            section(body,"Manual pairing")
             paragraph(body,"Copy the SHA-256 certificate fingerprint and enter the pairing code displayed by the server.")
             val fingerprint=field(body,"Certificate fingerprint",a.desktop.fingerprint)
             val code=field(body,"Pairing code")
@@ -281,13 +330,15 @@ internal class Panels(private val a:CameraActivity) {
         frame.addView(name,FrameLayout.LayoutParams(-1,d(48),Gravity.BOTTOM))
         var ix=0
         var currentFile=""
+        var currentMime="image/jpeg"
         val enhance=a.label("Enhance",14,GOLD).apply {
             background=a.shape(0xbf202023.toInt(),18);visibility=View.GONE
             setOnClickListener{enhanceExisting(history[ix],currentFile)}
         }
         frame.addView(enhance,FrameLayout.LayoutParams(d(84),d(36),Gravity.TOP or Gravity.END).apply{topMargin=top+d(6);rightMargin=d(12)})
-        fun galleryIntent(uri:Uri) = Intent(Intent.ACTION_VIEW).setPackage("studio.luma.gallery")
-            .setDataAndType(uri,"image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        fun player(uri:Uri, mime:String) =
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        fun galleryIntent(uri:Uri) = player(uri,currentMime).setPackage("studio.luma.gallery")
         val galleryButton = a.label("Open in AI Gallery",13).apply {
             background=a.shape(0xbf202023.toInt(),18)
             visibility=View.GONE
@@ -298,22 +349,36 @@ internal class Panels(private val a:CameraActivity) {
         }
         frame.addView(galleryButton,FrameLayout.LayoutParams(d(144),d(36),Gravity.TOP or Gravity.END)
             .apply { topMargin=top+d(6);rightMargin=d(106) })
+        val play = a.label("Play video",15).apply {
+            background = a.shape(0xcc202023.toInt(),22)
+            visibility=View.GONE
+            setOnClickListener {
+                try { a.startActivity(player(history[ix],currentMime)) }
+                catch (_:android.content.ActivityNotFoundException) { a.tell("No video player available") }
+            }
+        }
+        frame.addView(play,FrameLayout.LayoutParams(d(110),d(44),Gravity.CENTER))
         fun load(index:Int){
             ix=index.coerceIn(history.indices)
             enhance.visibility=View.GONE
             galleryButton.visibility=View.GONE
+            play.visibility=View.GONE
             val requested=ix;val uri=history[ix]
             name.text="${ix+1} / ${history.size}"
             Thread{
+                val mime = runCatching { a.contentResolver.getType(uri) }.getOrNull() ?: "image/jpeg"
                 val bmp=runCatching{a.contentResolver.loadThumbnail(uri,Size(1440,1440),null)}.getOrNull()
                 val filename=runCatching{a.contentResolver.query(uri,arrayOf("_display_name"),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else ""}}.getOrNull().orEmpty()
                 a.runOnUiThread{
                     if(a.modal===frame && requested==ix){image.alpha=.3f;image.setImageBitmap(bmp);image.animate().alpha(1f).setDuration(160).start()
                         currentFile=filename
+                        currentMime=mime
+                        val video = mime.startsWith("video/")
+                        play.visibility=if(video)View.VISIBLE else View.GONE
                         galleryButton.visibility=if(bmp!=null && galleryIntent(uri).resolveActivity(a.packageManager)!=null)
                             View.VISIBLE else View.GONE
-                        enhance.visibility=if(filename.startsWith("Lens-") && bmp!=null)View.VISIBLE else View.GONE
-                        val kind=when{filename.contains("EXTREME")->"Extreme · AI restored";filename.contains("NATURAL")->"Natural · enhanced";else->"Capture"}
+                        enhance.visibility=if(!video && filename.startsWith("Lens-") && bmp!=null)View.VISIBLE else View.GONE
+                        val kind=when{video->"Video";filename.contains("EXTREME")->"Extreme · AI restored";filename.contains("NATURAL")->"Natural · enhanced";else->"Capture"}
                         name.text=if(bmp==null)"Image unavailable" else "$kind     ${ix+1} / ${history.size}"}
                 }
             }.start()

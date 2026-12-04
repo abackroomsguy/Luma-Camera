@@ -114,6 +114,84 @@ class CameraEngine(
     private var sourceWindow = 0L
     @Volatile private var previewDrops = 0L
 
+    private var videoOptions: VideoOptions? = null
+    private var clip: VideoCapture? = null
+    private var clipPaused = false
+    private var clipSaved: ((Uri?) -> Unit)? = null
+
+    internal fun setVideoOptions(value: VideoOptions?) = post {
+        videoOptions = value
+        updateRenderer { it.videoOptions=value; it.resetEnhancement() }
+        repeatPreview()
+    }
+
+    internal fun setHorizon(roll: Float) {
+        updateRenderer { it.horizonRoll = roll }
+    }
+
+    internal fun beginVideo(options: VideoOptions, portrait: Boolean, started: (Boolean) -> Unit, saved: (Uri?) -> Unit) = post {
+        val current = renderer
+        if (clip != null || current == null || session == null || announce || series != null || selected()?.id != lens?.id) {
+            status("Wait for the camera before recording")
+            ui.post { started(false) }
+            return@post
+        }
+        var entry: VideoCapture? = null
+        try {
+            entry = VideoCapture.create(context,options,portrait)
+            val recording = entry
+            onRenderer { current.attachEncoder(recording.recorder.surface,recording.size) }
+            recording.recorder.start()
+            Log.i("A55Video","Started id=${lens?.id} zoom=$activeZoom size=${recording.size} fps=${options.fps} audio=${options.sound} horizon=${options.horizon}")
+            clip = recording
+            clipSaved = saved
+            clipPaused = false
+            ui.post { started(true) }
+        } catch (e: Exception) {
+            onRenderer { current.detachEncoder() }
+            entry?.abort()
+            status(e.message ?: "Video recording failed to start")
+            ui.post { started(false) }
+        }
+    }
+
+    internal fun pauseVideo(callback: (Boolean) -> Unit) = post {
+        val entry = clip ?: return@post
+        val current = renderer ?: return@post
+        val paused = !clipPaused
+        try {
+            if (paused) {
+                onRenderer { current.recordingPaused=true }
+                entry.recorder.pause()
+            } else {
+                entry.recorder.resume()
+                onRenderer { current.recordingPaused=false }
+            }
+            clipPaused=paused
+            Log.i("A55Video",if (paused) "Paused" else "Resumed")
+            ui.post { callback(paused) }
+        } catch (e: Exception) {
+            status(e.message ?: "Recording control unavailable")
+            finishVideo()
+        }
+    }
+
+    internal fun stopVideo() = post { finishVideo() }
+
+    private fun finishVideo() {
+        val entry = clip ?: return
+        val notify = clipSaved
+        clip = null
+        clipPaused = false
+        clipSaved = null
+        renderer?.let { current -> onRenderer { current.detachEncoder() } }
+        writer.execute {
+            val result = runCatching { entry.finish() }.onFailure { Log.w("A55Video","Video publish failed",it) }.getOrNull()
+            Log.i("A55Video",if (result!=null) "Published MediaStore video" else "Video not published")
+            ui.post { notify?.invoke(result) }
+        }
+    }
+
     internal fun useFixedBenchmarkFps() = post { fixedBenchmarkFps = true; repeatPreview() }
     internal fun setPreviewEnhancement(settings: PreviewSettings) = post {
         previewSettings = settings
@@ -165,7 +243,7 @@ class CameraEngine(
 
     fun stop() {
         orientationSensor.disable()
-        post { running = false; closeCamera() }
+        post { running = false; finishVideo(); closeCamera() }
     }
 
     fun release() {
@@ -173,7 +251,7 @@ class CameraEngine(
         released = true
         orientationSensor.disable()
         camera.post {
-            running = false; closeCamera()
+            running = false; finishVideo(); closeCamera()
             updateRenderer { it.close() }
             renderer = null
             graphics.quitSafely()
@@ -190,6 +268,7 @@ class CameraEngine(
 
     private fun attach(st:SurfaceTexture,w:Int,h:Int,d:Int) {
         if (target !== st) {
+            finishVideo()
             closeCamera()
             updateRenderer { it.close() }
             renderer = null
@@ -209,6 +288,7 @@ class CameraEngine(
                 }.also {
                     it.enhancement = settings
                     it.thermal = thermal
+                    it.videoOptions = videoOptions
                 }
             }
             renderer = created
@@ -234,6 +314,7 @@ class CameraEngine(
         // Let the render thread retire its EGL surface before releasing the texture.
         camera.post {
             if (target === st) {
+                finishVideo()
                 closeCamera()
                 updateRenderer { it.close() }
                 renderer=null; target=null
@@ -351,6 +432,7 @@ class CameraEngine(
 
     private fun failed(reason:String) {
         running=false
+        finishVideo()
         closeCamera()
         status(reason)
     }
@@ -469,9 +551,10 @@ class CameraEngine(
             val b=d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
             b.addTarget(surface!!); controls(b,l)
             val fast = l.previewFps
-            val fixed = fast?.let { android.util.Range(it.upper,it.upper) }
+            val desiredFps = videoOptions?.fps ?: fast?.upper
+            val fixed = desiredFps?.let { android.util.Range(it,it) }
             val supported = l.c.get(C.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty()
-            if (fixedBenchmarkFps && fixed != null && fixed in supported) b.set(R.CONTROL_AE_TARGET_FPS_RANGE,fixed)
+            if ((videoOptions != null || fixedBenchmarkFps) && fixed != null && fixed in supported) b.set(R.CONTROL_AE_TARGET_FPS_RANGE,fixed)
             else if (fast != null && (b.get(R.CONTROL_AE_TARGET_FPS_RANGE)?.upper ?: 0) <= fast.upper)
                 b.set(R.CONTROL_AE_TARGET_FPS_RANGE,fast)
             if (cancelFocusTrigger) {

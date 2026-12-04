@@ -16,6 +16,8 @@ internal fun zoomText(z:Float) = when {
     else -> "%.2f".format(java.util.Locale.US,z).trimEnd('0').trimEnd('.')
 }
 internal class Icon(ctx:Context, val kind:String):View(ctx) {
+    var recordVideo=false
+        set(value){field=value;invalidate()}
     var active=false
         set(v){field=v;invalidate()}
     private val p=Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth=1.5f;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND }
@@ -31,7 +33,13 @@ internal class Icon(ctx:Context, val kind:String):View(ctx) {
             c.drawPath(path,p)
         }
         when(kind){
-            "Shutter" -> { p.strokeWidth=1.7f;c.drawCircle(0f,0f,34f,p);p.style=Paint.Style.FILL;c.drawCircle(0f,0f,29.8f,p) }
+            "Shutter" -> {
+                p.color=Color.WHITE;p.strokeWidth=1.7f;c.drawCircle(0f,0f,34f,p)
+                p.style=Paint.Style.FILL
+                if(recordVideo) p.color=0xffff444e.toInt()
+                if(recordVideo && active)c.drawRoundRect(-14f,-14f,14f,14f,4f,4f,p)
+                else c.drawCircle(0f,0f,29.8f,p)
+            }
             "Torch" -> {line(1f,-10f,-6f,1f,-.5f,1f,-2f,10f,7f,-3f,1f,-3f,3f,-10f,1f,-10f);if(!active)line(-10f,-8f,9f,10f)}
             "Grid" -> { c.drawRoundRect(-9f,-8f,9f,8f,2f,2f,p);for(v in listOf(-3f,3f)){c.drawLine(v,-8f,v,8f,p);c.drawLine(-9f,v,9f,v,p)} }
             "Timer" -> {c.drawCircle(0f,1f,8f,p);line(0f,-4f,0f,1f,3f,3f);line(-3f,-10f,3f,-10f);line(6f,-6f,8f,-8f)}

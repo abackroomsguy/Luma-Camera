@@ -28,12 +28,13 @@ fetch kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.2.21/k
 [[ -x kotlinc/bin/kotlinc ]] || unzip -qo kotlin.zip
 fetch net/okhttp-4.12.0.jar https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0
 fetch net/okio-jvm-3.6.0.jar https://repo.maven.apache.org/maven2/com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar 67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412
+fetch net/zxing-core-3.5.3.jar https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar 8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82
 fetch exif.aar https://dl.google.com/dl/android/maven2/androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar 17e17a6b86bb54074d3a7ecfa695ab920eaff4cf667a8371ed82e377580cfcf6
 unzip -p exif.aar classes.jar > net/exif.jar
 sdk="$cache/android-35/android.jar"
 bt="$cache/android-15"
 src="$root/android/app/src/main"
-dep="$cache/net/okhttp-4.12.0.jar:$cache/net/okio-jvm-3.6.0.jar:$cache/net/exif.jar"
+dep="$cache/net/okhttp-4.12.0.jar:$cache/net/okio-jvm-3.6.0.jar:$cache/net/exif.jar:$cache/net/zxing-core-3.5.3.jar"
 fetch r8.jar https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.11.18/r8-8.11.18.jar fbe6f7d59d46d6296919f6cc4793536439921d357c9a6bbf45ea4acc3c8736a7
 cd "$work"
 mkdir -p assets/licenses

@@ -86,16 +86,44 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     private var locStepX = 0
     private var locStepY = 0
     private var locDetailWeight = 0
+    private var locTools = 0
+    var videoOptions: VideoOptions? = null
+    var horizonRoll = 0f
+    private var recordingSurface = EGL14.EGL_NO_SURFACE
+    private var encoderSize = Size(0,0)
+    private var lastEncode = 0L
+    var recordingPaused = false
+
+    fun attachEncoder(surface: Surface, size: Size) {
+        detachEncoder()
+        val target = EGL14.eglCreateWindowSurface(egl,config,surface,intArrayOf(EGL14.EGL_NONE),0)
+        check(target != EGL14.EGL_NO_SURFACE) { "Video encoder could not attach to GLES" }
+        recordingSurface = target
+        encoderSize = size
+        lastEncode = 0
+        recordingPaused = false
+    }
+
+    fun detachEncoder() {
+        if (recordingSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(egl,recordingSurface)
+        recordingSurface = EGL14.EGL_NO_SURFACE
+        recordingPaused = false
+    }
+
 
     init {
         check(EGL14.eglInitialize(egl, IntArray(1),0,IntArray(1),0))
         val cfg = arrayOfNulls<EGLConfig>(1)
         val attrs = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT or android.opengl.EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE,EGL14.EGL_WINDOW_BIT,
-            EGL14.EGL_RED_SIZE,8,EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_ALPHA_SIZE,8,EGL14.EGL_NONE)
+            EGL14.EGL_RED_SIZE,8,EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_ALPHA_SIZE,8,0x3142,1,EGL14.EGL_NONE)
         val configs = IntArray(1)
         if (!EGL14.eglChooseConfig(egl,attrs,0,cfg,0,1,configs,0) || configs[0] == 0) {
-            attrs[1] = EGL14.EGL_OPENGL_ES2_BIT
+            attrs[attrs.size-3] = EGL14.EGL_NONE
             check(EGL14.eglChooseConfig(egl,attrs,0,cfg,0,1,configs,0))
+            if (configs[0]==0) {
+                attrs[1] = EGL14.EGL_OPENGL_ES2_BIT
+                check(EGL14.eglChooseConfig(egl,attrs,0,cfg,0,1,configs,0))
+            }
         }
         config = requireNotNull(cfg[0])
         val modern = EGL14.eglCreateContext(egl, config, EGL14.EGL_NO_CONTEXT,
@@ -134,6 +162,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             uniform float filterStrength;
             uniform vec2 stepX;
             uniform vec2 stepY;
+            uniform vec2 videoTools;
             varying vec2 uv;
             varying vec2 screen;
             const vec3 luma = vec3(.299,.587,.114);
@@ -156,7 +185,21 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
                     float valid = 1.0-smoothstep(.018,.075,abs(y-ai.g));
                     rgb += ai.r*valid*detailWeight;
                 }
-                gl_FragColor = vec4(clamp(rgb * gain,0.0,1.0),1.0);
+                rgb = clamp(rgb * gain,0.0,1.0);
+                if (videoTools.y > 0.0) {
+                    vec3 palette;
+                    if (y < .10) palette = vec3(.24,.12,.57);
+                    else if (y < .25) palette = vec3(.10,.30,1);
+                    else if (y < .48) palette = vec3(.13,.74,.28);
+                    else if (y < .62) palette = vec3(1,.48,.65);
+                    else if (y < .85) palette = vec3(.72);
+                    else if (y < .95) palette = vec3(1,.93,.12);
+                    else palette = vec3(1,.15,.13);
+                    rgb = mix(rgb,palette,.78);
+                }
+                if (videoTools.x > 0.0 && y >= videoTools.x && mod((gl_FragCoord.x+gl_FragCoord.y)/5.0,2.0) < 1.0)
+                    rgb = mix(rgb,vec3(1,.88,.18),.75);
+                gl_FragColor = vec4(rgb,1.0);
             }
         """.trimIndent())
         program = glCreateProgram()
@@ -172,6 +215,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         locFilter = glGetUniformLocation(program,"filterStrength")
         locStepX = glGetUniformLocation(program,"stepX")
         locStepY = glGetUniformLocation(program,"stepY")
+        locTools = glGetUniformLocation(program,"videoTools")
         locDetailWeight = glGetUniformLocation(program,"detailWeight")
         glUseProgram(program)
         glUniform1i(glGetUniformLocation(program,"detailMap"),1)
@@ -222,7 +266,8 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         resetEnhancement()
     }
 
-    private fun draw(w:Int,h:Int,scale:Float,rgb:FloatArray,filter:Float = 0f,detail:Int = 0,weight:Float = 0f) {
+    private fun draw(w:Int,h:Int,scale:Float,rgb:FloatArray,filter:Float = 0f,detail:Int = 0,weight:Float = 0f,
+                     video: VideoOptions? = null, monitor: Boolean = false) {
         glUseProgram(program)
         glActiveTexture(GL_TEXTURE0)
         glBindTexture(GL_TEXTURE_EXTERNAL_OES,tex)
@@ -234,16 +279,25 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         glActiveTexture(GL_TEXTURE0)
         glUniform1f(locDetailWeight, weight)
         glUniform1f(locFilter, filter)
+        glUniform2f(locTools,if (monitor) (video?.zebra ?: 0)/100f else 0f,
+            if (monitor && video?.falseColor == true) 1f else 0f)
         glViewport(0,0,w,h)
         val rotated = (orientation - display + 360) % 180 != 0
         val aspect = if (rotated) cameraSize.height.toFloat()/cameraSize.width else cameraSize.width.toFloat()/cameraSize.height
         // Crop uniformly to the view aspect (identical for reference color samples and main output).
-        val viewAspect = outputW.toFloat()/outputH
-        val sx = min(1f,viewAspect/aspect)/scale
-        val sy = min(1f,aspect/viewAspect)/scale
+        val viewAspect = if (video == null) outputW.toFloat()/outputH else w.toFloat()/h
+        val roll = if (video?.horizon == true) horizonRoll else 0f
+        val rc = cos(roll); val rs = sin(roll)
+        // Rotate in physical display coordinates and shrink the sampled rectangle to hide corners.
+        val inset = (abs(rc) + abs(rs)*max(viewAspect,1f/viewAspect)).coerceAtLeast(1f)
+        val sx = min(1f,viewAspect/aspect)/(scale*inset)
+        val sy = min(1f,aspect/viewAspect)/(scale*inset)
         val a = display * Math.PI / 180
         val c = cos(a).toFloat(); val s = sin(a).toFloat()
-        basis[0] = c*sx; basis[1] = -s*sx; basis[2] = s*sy; basis[3] = c*sy
+        val rx = rs*viewAspect
+        val ry = rs/viewAspect
+        basis[0] = c*sx*rc+s*sy*rx; basis[1] = -s*sx*rc+c*sy*rx
+        basis[2] = -c*sx*ry+s*sy*rc; basis[3] = s*sx*ry+c*sy*rc
         glUniformMatrix2fv(locBasis,1,false,basis,0)
         glUniform2f(locStepX,(uv[0]*basis[0]+uv[4]*basis[1])/w,(uv[1]*basis[0]+uv[5]*basis[1])/w)
         glUniform2f(locStepY,(uv[0]*basis[2]+uv[4]*basis[3])/h,(uv[1]*basis[2]+uv[5]*basis[3])/h)
@@ -287,14 +341,16 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         }
         val mix = (1f-(now-gainedAt)/500f).coerceIn(0f,1f)
         for (i in displayGain.indices) displayGain[i] = 1f + mix * (gains[i] - 1f)
-        val level = enhancement.level(zoom)
+        val video = videoOptions
+        val currentEnhancement = if (video != null) PreviewSettings() else enhancement
+        val level = currentEnhancement.level(zoom)
         val allowSpatial = level != PreviewMode.OFF && thermal < android.os.PowerManager.THERMAL_STATUS_SEVERE
-        neural?.choose(enhancement, zoom, crop, thermal)
+        neural?.choose(currentEnhancement, zoom, crop, thermal)
         aiStats = neural?.stats ?: PreviewStats(
             if (allowSpatial) PreviewMode.LOW else PreviewMode.OFF,
             backend = if (allowSpatial) "GLES spatial filter" else "Native")
         draw(outputW,outputH,crop,displayGain, if (allowSpatial) enhancement.strength else 0f,
-            neural?.detail ?: 0, neural?.detailStrength ?: 0f)
+            neural?.detail ?: 0, neural?.detailStrength ?: 0f, video, true)
         if (EGL14.eglSwapBuffers(egl,window)) {
             val receipt = SystemClock.elapsedRealtimeNanos()
             if (startedWindow == 0L) startedWindow = receipt
@@ -305,8 +361,24 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             }
             onFrame()
         }
+        if (video != null && !recordingPaused && recordingSurface != EGL14.EGL_NO_SURFACE) {
+            val tick = System.nanoTime()
+            val spacing = 1_000_000_000L/video.fps
+            if (lastEncode==0L || tick-lastEncode>=spacing*85/100) {
+                if (EGL14.eglMakeCurrent(egl,recordingSurface,recordingSurface,context)) {
+                    try {
+                        draw(encoderSize.width,encoderSize.height,crop,displayGain,video=video)
+                        android.opengl.EGLExt.eglPresentationTimeANDROID(egl,recordingSurface,tick)
+                        EGL14.eglSwapBuffers(egl,recordingSurface)
+                        lastEncode=tick
+                    } finally {
+                        EGL14.eglMakeCurrent(egl,window,window,context)
+                    }
+                }
+            }
+        }
         lastSourceTimestamp = timestamp
-        if (neural?.submit(enhancement,crop,outputW,outputH,thermal) { w,h -> draw(w,h,crop,white) } == true) {
+        if (neural?.submit(currentEnhancement,crop,outputW,outputH,thermal) { w,h -> draw(w,h,crop,white) } == true) {
             handler.removeCallbacks(pollAi)
             handler.postDelayed(pollAi, 3)
         }
@@ -314,6 +386,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
 
     fun close() {
         handler.removeCallbacks(pollAi)
+        detachEncoder()
         disconnect(); neural?.close(); glDeleteProgram(program)
         EGL14.eglMakeCurrent(egl,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
         EGL14.eglDestroySurface(egl,window); EGL14.eglDestroyContext(egl,context)

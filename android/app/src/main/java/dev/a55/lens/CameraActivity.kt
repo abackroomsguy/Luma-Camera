@@ -59,6 +59,59 @@ class CameraActivity : Activity() {
     private var lastOverlayAt = 0L
     internal lateinit var panels: Panels
     private val ui = Handler(Looper.getMainLooper())
+    private val qrWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var qrBusy = false
+    private var scanning = false
+    private var scanDeadline = 0L
+    private var nextScan = 0L
+
+    internal fun scanPairingCode() {
+        if (videoBusy) { tell("Finish recording before pairing"); return }
+        dismissPanel()
+        desktop.stopLive()
+        liveImage.visibility = View.GONE
+        liveTag.visibility = View.GONE
+        scanning = true
+        scanDeadline = SystemClock.elapsedRealtime() + 40_000L
+        if (inVideo) selectMode(modes.indexOf("Photo"))
+        if (zoom != 1f) changeZoom(1f)
+        tell("Point the finder at the desktop pairing QR")
+    }
+
+    private fun scanFrame(now: Long) {
+        if (!scanning) return
+        if (now >= scanDeadline) { scanning = false; tell("QR scan timed out"); return }
+        if (qrBusy || now < nextScan) return
+        val frame = engine.previewFrame(720) ?: return
+        qrBusy = true
+        nextScan = now + 280
+        qrWorker.execute {
+            val qr = runCatching {
+                val pixels = IntArray(frame.width*frame.height)
+                frame.getPixels(pixels,0,frame.width,0,0,frame.width,frame.height)
+                val source = com.google.zxing.RGBLuminanceSource(frame.width,frame.height,pixels)
+                val binary = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source))
+                org.json.JSONObject(com.google.zxing.qrcode.QRCodeReader().decode(binary).text)
+                    .takeIf { it.optString("type") == "a55-pair-v1" &&
+                        it.optString("code").matches(Regex("[0-9]{8}")) &&
+                        it.optString("pin").matches(Regex("[a-fA-F0-9]{64}")) && it.optString("host").isNotBlank() }
+            }.getOrNull()
+            frame.recycle()
+            runOnUiThread {
+                qrBusy = false
+                if (qr != null && scanning && running) {
+                    scanning = false
+                    tell("Pairing with desktop…")
+                    desktop.pair(qr.getString("host"),qr.getString("pin"),qr.getString("code")) { result ->
+                        tell(result)
+                        val away = qr.optString("away")
+                        if (result == "Desktop paired" && away.isNotBlank()) desktop.setAwayAddress(away) { msg,_ -> tell(msg) }
+                    }
+                }
+            }
+        }
+    }
+
     private var running = false
     private var ready = false
     private var captureTime = 0L
@@ -67,7 +120,103 @@ class CameraActivity : Activity() {
     internal var zoom = 1f
         private set
     private var mode = "Photo"
-    private val modes = listOf("Pro","Photo","Burst")
+    private val modes = listOf("Pro","Photo","Video","Burst")
+    internal val inVideo get() = mode == "Video"
+    internal val videoBusy get() = recording || videoStarting
+    private var recording = false
+    private var videoStarting = false
+    private var videoStopping = false
+    private var videoPaused = false
+    private var recordingSince = 0L
+    private var pausedAt = 0L
+    private var pausedTotal = 0L
+    private lateinit var recordClock: TextView
+    private lateinit var pauseButton: TextView
+    private val sensorManager by lazy { getSystemService(android.hardware.SensorManager::class.java) }
+    private var orientationBeforeRecord = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var filteredRoll = 0f
+    private val gravityListener = object : android.hardware.SensorEventListener {
+        override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+        override fun onSensorChanged(event: android.hardware.SensorEvent) {
+            val x = event.values[0]
+            val y = event.values[1]
+            if (hypot(x,y) < 3f) return
+            val angle = atan2(x,y)
+            val quarterTurn = (PI/2).toFloat()
+            val upright = (angle/quarterTurn).roundToInt()*quarterTurn
+            val correction = (upright-angle).coerceIn(-.21f,.21f)
+            filteredRoll += (correction-filteredRoll)*.15f
+            engine.setHorizon(filteredRoll)
+        }
+    }
+
+    internal fun videoOptions() = VideoOptions(
+        prefs.getInt("videoResolution",1080), prefs.getInt("videoFps",30), prefs.getBoolean("videoMic",true),
+        prefs.getInt("videoZebra",0), prefs.getBoolean("videoFalseColor",false),prefs.getBoolean("videoHorizon",false),
+        prefs.getBoolean("videoLandscape",false)
+    )
+
+    internal fun updateVideoSettings() {
+        val options = videoOptions().takeIf { inVideo }
+        engine.setVideoOptions(options)
+        if (!videoBusy) {
+            val orientation = if (options?.landscape==true) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (requestedOrientation!=orientation) requestedOrientation=orientation
+        }
+        sensorManager.unregisterListener(gravityListener)
+        if (running && options?.horizon == true) {
+            val gravity = sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY)
+                ?: sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+            if (gravity != null) sensorManager.registerListener(gravityListener,gravity,android.hardware.SensorManager.SENSOR_DELAY_GAME)
+        } else {
+            filteredRoll = 0f
+            engine.setHorizon(0f)
+        }
+    }
+
+    private fun showVideoState() {
+        aiKey.text=if(inVideo) "Tools" else "AI"
+        aiKey.contentDescription=if(inVideo) "Video settings" else "On-device preview enhancement"
+        shutter.recordVideo=inVideo
+        shutter.active=recording
+        shutter.contentDescription = if (recording) "Stop recording" else if (inVideo) "Record video" else "Shutter"
+        pauseButton.visibility=if (recording) View.VISIBLE else View.GONE
+        pauseButton.text=if (videoPaused) "Resume" else "Pause"
+        recordClock.visibility=if (recording) View.VISIBLE else View.GONE
+    }
+
+    private fun videoShutter() {
+        if (videoStarting || videoStopping) return
+        if (recording) {
+            videoStopping=true
+            engine.stopVideo()
+            return
+        }
+        if (!ready) { tell("Waiting for camera"); return }
+        val options = videoOptions()
+        if (options.sound && checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),8)
+            return
+        }
+        videoStarting=true
+        orientationBeforeRecord=requestedOrientation
+        requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        engine.beginVideo(options,root.height>=root.width,{ ok ->
+            videoStarting=false
+            recording=ok
+            if (ok) { recordingSince=SystemClock.elapsedRealtime();pausedTotal=0;videoPaused=false }
+            else requestedOrientation=orientationBeforeRecord
+            showVideoState()
+        },{ uri ->
+            recording=false
+            videoPaused=false
+            videoStopping=false
+            requestedOrientation=orientationBeforeRecord
+            showVideoState()
+            if (uri!=null) { remember(uri);tell("Video saved") } else tell("Video was too short to save")
+        })
+    }
     private var torch = false
     internal var ev = 0
     internal var iso: Int? = null
@@ -135,6 +284,12 @@ class CameraActivity : Activity() {
             background = shape(0xbe151515.toInt(),6)
             visibility = View.GONE
         }
+        recordClock=label("00:00",12,0xffff5359.toInt()).apply {
+            background=shape(0xcc111111.toInt(),14)
+            visibility=View.GONE
+        }
+        finder.addView(recordClock,FrameLayout.LayoutParams(dp(70),dp(25),Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            .apply { topMargin=dp(12) })
         finder.addView(previewOverlay,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply {
             leftMargin = dp(10); topMargin = dp(25)
         })
@@ -159,7 +314,7 @@ class CameraActivity : Activity() {
         gridKey=icon("Grid") {marks.grid=!marks.grid;gridKey.active=marks.grid;prefs.edit().putBoolean("grid",marks.grid).apply()};top(gridKey)
         aiKey = label("AI",16).apply {
             contentDescription = "On-device preview enhancement"
-            setOnClickListener { panels.localPreview() }
+            setOnClickListener { if (inVideo) panels.videoSettings() else panels.localPreview() }
             setOnLongClickListener { panels.enhancement(); true }
         }
         top(aiKey)
@@ -183,12 +338,27 @@ class CameraActivity : Activity() {
         thumb=ImageView(this).apply {scaleType=ImageView.ScaleType.CENTER_CROP;background=shape(0xff222222.toInt(),8);clipToOutline=true;visibility=View.GONE}
         album.addView(thumb,FrameLayout.LayoutParams(dp(37),dp(37),Gravity.CENTER))
         root.addView(album)
+        pauseButton=label("Pause",12).apply {
+            background=shape(0xf0222222.toInt(),18)
+            visibility=View.GONE
+            setOnClickListener {
+                if (!videoStopping) engine.pauseVideo { paused ->
+                    val now=SystemClock.elapsedRealtime()
+                    if (paused) pausedAt=now else pausedTotal+=now-pausedAt
+                    videoPaused=paused
+                    showVideoState()
+                }
+            }
+        }
+        root.addView(pauseButton)
         zoom=state?.getFloat("zoom",1f) ?: 1f;engine.setZoom(zoom)
         mode=state?.getString("mode") ?: "Photo"
         loadHistory(); installGestures()
         marks.grid=prefs.getBoolean("grid",false);gridKey.active=marks.grid
         timerKey.active=prefs.getInt("timer",0)!=0
         updateControls()
+        showVideoState()
+        updateVideoSettings()
         root.addOnLayoutChangeListener { _,l,t,r,b,ol,ot,or,ob -> if(r-l!=or-ol || b-t!=ob-ot) layout() }
         root.setOnApplyWindowInsetsListener { _,ins -> root.post { layout() };ins }
     }
@@ -209,7 +379,8 @@ class CameraActivity : Activity() {
         if(!landscape){
             val top=insetTop+dp(46)
             val room=(h-top-dp(137)).coerceAtLeast(dp(120))
-            fw=min(w,(room*.75f).roundToInt());fh=fw*4/3;fx=(w-fw)/2;fy=top+(room-fh)/2
+            val aspect = if (inVideo) 9f/16f else .75f
+            fw=min(w,(room*aspect).roundToInt());fh=(fw/aspect).roundToInt();fx=(w-fw)/2;fy=top+(room-fh)/2
             controlsCenter=w/2;controlsY=h-dp(58)
             place(toolbar,dp(10),insetTop,w-dp(20),dp(42))
             place(carousel,0,h-dp(139),w,dp(42))
@@ -217,7 +388,8 @@ class CameraActivity : Activity() {
             place(dialKey,w/2+dp(66),controlsY-dp(25),dp(50),dp(50))
         }else{
             val controlsX=right-dp(94)
-            fh=min(h,(controlsX-left)*3/4);fw=fh*4/3;fx=left+(controlsX-left-fw)/2;fy=(h-fh)/2
+            val aspect = if(inVideo) 16f/9f else 4f/3f
+            fh=min(h,((controlsX-left)/aspect).roundToInt());fw=(fh*aspect).roundToInt();fx=left+(controlsX-left-fw)/2;fy=(h-fh)/2
             controlsCenter=right-dp(52);controlsY=h/2
             place(toolbar,fx+dp(5),max(fy,insetTop),fw-dp(10),dp(38))
             place(carousel,fx,h-dp(39),fw,dp(38))
@@ -226,6 +398,9 @@ class CameraActivity : Activity() {
         }
         place(finder,fx,fy,fw,fh)
         place(shutter,controlsCenter-dp(40),controlsY-dp(40),dp(80),dp(80))
+        val pauseX=if (landscape) controlsCenter-dp(31) else controlsCenter+dp(61)
+        val pauseY=if (landscape) controlsY+dp(45) else controlsY-dp(18)
+        place(pauseButton,pauseX,pauseY,dp(62),dp(36))
         val stripY=fy+fh-dp(if(landscape)90 else 54)
         val stripWidth=min(fw-dp(20),dp(245))
         place(presets,fx+(fw-stripWidth)/2,stripY,stripWidth,dp(38))
@@ -285,8 +460,11 @@ class CameraActivity : Activity() {
     }
 
     private fun selectMode(i:Int){
-        if (mode == modes[i]) return
+        if (mode == modes[i] || videoBusy) return
         mode=modes[i]
+        showVideoState()
+        updateVideoSettings()
+        layout()
         engine.resetPreviewEnhancement()
         if(mode!="Pro"){iso=null;exposureNs=null;wb=1;focusDistance=null;engine.setManual(null,null);engine.setWhiteBalance(1);engine.setFocusDistance(null)}
         updateControls()
@@ -391,6 +569,7 @@ class CameraActivity : Activity() {
     }
     private val timerCapture=Runnable { countdown=false;if(running && modal==null)capture(false) }
     private fun shoot(burst:Boolean=false){
+        if(inVideo){videoShutter();return}
         if(countdown){countdown=false;ui.removeCallbacks(timerCapture);tell("Timer cancelled");return}
         val seconds=prefs.getInt("timer",0)
         if(seconds>0 && !burst){countdown=true;tell("Shutter in $seconds s");ui.postDelayed(timerCapture,seconds*1000L)}
@@ -431,6 +610,7 @@ class CameraActivity : Activity() {
         override fun run(){
             if(!running)return
             val now=SystemClock.elapsedRealtime()
+            scanFrame(now)
             if(modal==null && zoom>=NAVIGATION_ZOOM && now-navTime>=230){
                 val overview = engine.navigationFrame()
                 if (overview !== navFrame) { navFrame=overview;nav.setImageBitmap(overview) }
@@ -444,9 +624,9 @@ class CameraActivity : Activity() {
                 }
                 navTime=now
             }
-            if(modal==null && ready && previewConfiguration.mode==PreviewMode.OFF && desktop.paired && prefs.getBoolean("live",false)){
+            if(!scanning && !inVideo && modal==null && ready && previewConfiguration.mode==PreviewMode.OFF && desktop.paired && prefs.getBoolean("live",false)){
                 desktop.live({engine.previewFrame(prefs.getInt("width",384))},prefs.getInt("quality",75),prefs.getInt("width",384)){bm->
-                    if(!running || modal!=null || !prefs.getBoolean("live",false))return@live
+                    if(!running || scanning || inVideo || modal!=null || !prefs.getBoolean("live",false))return@live
                     if(bm!=null){
                         val arrived=SystemClock.elapsedRealtime()
                         if(returnTime>0 && arrived>returnTime)returnFps=1000f/(arrived-returnTime)
@@ -456,6 +636,11 @@ class CameraActivity : Activity() {
                 }
             }
             if(now-returnTime>800 && liveImage.visibility==View.VISIBLE){liveImage.visibility=View.GONE;liveTag.visibility=View.GONE}
+            if (recording) {
+                val elapsed = ((if (videoPaused) pausedAt else now) - recordingSince - pausedTotal).coerceAtLeast(0L)/1000
+                val value = "%02d:%02d".format(java.util.Locale.US,elapsed/60,elapsed%60)
+                if (recordClock.text != value) recordClock.text=value
+            }
             if (previewOverlay.visibility==View.VISIBLE && now-lastOverlayAt>=500) {
                 previewOverlay.text = localPerformance()
                 lastOverlayAt = now
@@ -478,7 +663,7 @@ class CameraActivity : Activity() {
         dismissPanel();desktop.stopLive();liveImage.visibility=View.GONE;liveTag.visibility=View.GONE
         modal=v;root.addView(v,FrameLayout.LayoutParams(-1,-1));v.alpha=0f;v.animate().alpha(1f).setDuration(140).start()
     }
-    override fun onBackPressed(){when{modal!=null->dismissPanel();showWheel->toggleWheel(false);else->super.onBackPressed()}}
+    override fun onBackPressed(){when{scanning->{scanning=false;tell("QR scan cancelled")};modal!=null->dismissPanel();showWheel->toggleWheel(false);else->super.onBackPressed()}}
     override fun onKeyDown(code:Int,event:KeyEvent):Boolean{
         if(modal==null && code in listOf(KeyEvent.KEYCODE_VOLUME_UP,KeyEvent.KEYCODE_VOLUME_DOWN,KeyEvent.KEYCODE_CAMERA)){
             if(event.repeatCount==0)shoot();return true
@@ -487,6 +672,7 @@ class CameraActivity : Activity() {
     }
     override fun onResume(){
         super.onResume();running=true;ui.post(tick)
+        updateVideoSettings()
         thermalListener.onThermalStatusChanged(power.currentThermalStatus)
         power.addThermalStatusListener(mainExecutor,thermalListener)
         if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)engine.start()
@@ -494,14 +680,21 @@ class CameraActivity : Activity() {
     }
     override fun onRequestPermissionsResult(code:Int,permissions:Array<String>,grants:IntArray){
         super.onRequestPermissionsResult(code,permissions,grants)
+        if (code==8) {
+            if (grants.firstOrNull()==PackageManager.PERMISSION_GRANTED && running && inVideo) videoShutter()
+            else if (grants.firstOrNull()!=PackageManager.PERMISSION_GRANTED) tell("Allow microphone or turn off video sound")
+            return
+        }
         if(code==7 && grants.firstOrNull()==PackageManager.PERMISSION_GRANTED && running)engine.start()
         else if(code==7)tell("Enable Camera permission in Android Settings to use the viewfinder")
     }
     override fun onSaveInstanceState(out:Bundle){super.onSaveInstanceState(out);out.putFloat("zoom",zoom);out.putString("mode",mode)}
     override fun onPause(){
+        scanning = false
+        sensorManager.unregisterListener(gravityListener)
         power.removeThermalStatusListener(thermalListener)
         running=false;ready=false;countdown=false;ui.removeCallbacks(timerCapture);ui.removeCallbacks(tick)
         desktop.stopLive();liveImage.visibility=View.GONE;liveTag.visibility=View.GONE;engine.stop();super.onPause()
     }
-    override fun onDestroy(){ui.removeCallbacksAndMessages(null);engine.release();desktop.close();super.onDestroy()}
+    override fun onDestroy(){ui.removeCallbacksAndMessages(null);qrWorker.shutdown();engine.release();desktop.close();super.onDestroy()}
 }

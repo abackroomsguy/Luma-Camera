@@ -18,6 +18,10 @@ Enable **Capture metadata sidecars** to export JSON into `Download/A55 Lens`. Th
 
 [On-device performance and verification](docs/preview.md)
 
+### Record video
+
+Select **Video** in the mode strip. Use the red shutter to start and stop, and **Pause** to pause or resume the same clip. **Tools** offers 720p or 1080p, 24 or 30 fps, microphone audio, adjustable zebras, false color, automatic horizon leveling, and a landscape orientation lock. Zebras and false color are exposure guides in the finder. Horizon leveling corrects up to about 12° of roll and crops the frame to cover the corners. The app records H.264 MP4 locally and makes the file available in MediaStore. **Play video** opens it in an installed video player. The Video mode runs without AI. Crossing 2× reopens the other physical lens and can leave a brief freeze in the clip.
+
 ## Run the desktop
 
 On this workstation the Python environment and both verified weights are in `desktop/`. A user service named `a55-lens-desktop.service` was started on the Ethernet LAN address `192.168.0.18:8743` for this session. Connect the phone to the same LAN. Inspect it with `systemctl --user status a55-lens-desktop.service`. The transient unit lasts until the user service manager exits. For a new session, launch the server in a terminal.
@@ -28,11 +32,13 @@ desktop/start.sh serve --host 192.168.0.18
 
 On a fresh Arch installation, install `uv` and a compatible NVIDIA driver, then run `desktop/install-arch.sh`. The installer creates a Python 3.11 environment with CUDA 12.8 PyTorch, verifies CUDA arithmetic, and acquires the two checksum-pinned checkpoints. For other LANs substitute the desktop's private IPv4 address. The default bind address is loopback.
 
-For a new phone, run this local command, then open **Settings → Paired desktop** on the phone. Select the discovered desktop or enter its address. Enter the displayed certificate fingerprint and one-use code. The code expires after five minutes. Pairing is retained in Android Keystore-protected storage. The existing installation can reuse its pairing after an update.
+An already paired phone signs in automatically. On a new phone, run this command and scan the on-screen QR from **Settings → Paired desktop → Scan pairing QR**. Substitute the host if the desktop has another LAN address. Add `--away HOST:PORT` to configure the forwarded route in the same scan. The QR contains a one-use code that expires after five minutes. The phone pins the desktop certificate and saves its own token encrypted with an Android Keystore key.
 
 ```bash
-desktop/start.sh pair-code
+desktop/start.sh pair-qr --address 192.168.0.18:8743
 ```
+
+Manual pairing with `desktop/start.sh pair-code` remains available.
 
 For the legacy remote finder, enable **Settings → Desktop live preview** after pairing and set the on-device preview to Off. Preview width and JPEG quality are configurable. One frame is in flight at a time and still jobs take priority. The native finder remains available during network loss. An authenticated endpoint and the optional GPU metrics message supply latency and throughput diagnostics.
 

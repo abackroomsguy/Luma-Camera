@@ -15,3 +15,6 @@ Pretrained luminance model weights, repacked for OpenGL ES compute:
 FSRCNN-small x2, Saafke/FSRCNN_Tensorflow (Apache License 2.0)
 ESPCN x2, fannymonori/TF-ESPCN (Apache License 2.0)
 See preview/NOTICE.txt for immutable source references.
+
+ZXing Core 3.5.3 (ZXing contributors), Apache License 2.0
+https://github.com/zxing/zxing

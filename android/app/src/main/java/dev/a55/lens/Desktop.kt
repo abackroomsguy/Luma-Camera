@@ -209,9 +209,17 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
     fun pair(host:String, pin:String, code:String, callback:(String)->Unit) = control.execute {
         val message = runCatching {
             val provisional = peer(host.trim(),pin,"")
-            val body = JSONObject().put("code",code.trim()).toString().toRequestBody("application/json".toMediaType())
-            val token = provisional.http.newCall(provisional.request("/pair").post(body).build()).execute().use {
-                JSONObject(it.checked().body!!.string()).getString("token")
+            val previousToken = routes?.home?.takeIf { it.pin == provisional.pin }?.token
+            val retained = previousToken?.takeIf {
+                val existing = provisional.copy(token=it)
+                runCatching { existing.http.newCall(existing.request("/ping").head().build()).execute().use { r -> r.isSuccessful } }
+                    .getOrDefault(false)
+            }
+            val token = retained ?: run {
+                val body = JSONObject().put("code",code.trim()).toString().toRequestBody("application/json".toMediaType())
+                provisional.http.newCall(provisional.request("/pair").post(body).build()).execute().use {
+                    JSONObject(it.checked().body!!.string()).getString("token")
+                }
             }
             val encrypted = secret.encrypt(token)
             synchronized(routeLock) {

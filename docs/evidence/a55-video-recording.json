@@ -1,0 +1,67 @@
+{
+  "device": "SM-A556B",
+  "recordings": [
+    {
+      "case": "1080p, audio, pause/resume, 2x lens handoff",
+      "events": [
+        "A55Camera: Ultrawide \u00b7 ID 2",
+        "A55Video: Started id=2 zoom=1.0 size=1080x1920 fps=30 audio=true horizon=false",
+        "A55Camera: Switching lenses",
+        "A55Lens : Switching lenses",
+        "A55Camera: Main \u00b7 ID 0",
+        "A55Video: Paused",
+        "A55Video: Resumed",
+        "A55Video: Published MediaStore video"
+      ],
+      "timestamp_order": "strictly increasing",
+      "media": {
+        "streams": [
+          {
+            "codec_name": "h264",
+            "codec_type": "video",
+            "width": 1080,
+            "height": 1920,
+            "avg_frame_rate": "15660000/628019",
+            "duration": "6.977989",
+            "nb_frames": "174"
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "avg_frame_rate": "0/0",
+            "duration": "6.933229",
+            "nb_frames": "325"
+          }
+        ],
+        "format": {
+          "duration": "6.995989"
+        }
+      }
+    },
+    {
+      "case": "720p, silent, false-color monitor, horizon correction enabled",
+      "events": [
+        "A55Camera: Ultrawide \u00b7 ID 2",
+        "A55Video: Started id=2 zoom=1.0 size=720x1280 fps=24 audio=false horizon=true",
+        "A55Video: Published MediaStore video"
+      ],
+      "timestamp_order": "strictly increasing",
+      "media": {
+        "streams": [
+          {
+            "codec_name": "h264",
+            "codec_type": "video",
+            "width": 720,
+            "height": 1280,
+            "avg_frame_rate": "1674000/69887",
+            "duration": "3.882611",
+            "nb_frames": "93"
+          }
+        ],
+        "format": {
+          "duration": "3.882611"
+        }
+      }
+    }
+  ]
+}

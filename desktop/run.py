@@ -2,7 +2,7 @@
 import argparse
 import datetime as dt
 import fcntl
-import hashlib
+import json
 import ipaddress
 import os
 from pathlib import Path
@@ -47,13 +47,18 @@ def identity(home):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["serve","pair-code","fingerprint","revoke-all"])
+    parser.add_argument("command",choices=["serve","pair-code","pair-qr","fingerprint","revoke-all"])
     parser.add_argument("--host",default=os.getenv("A55_HOST","127.0.0.1"))
     parser.add_argument("--port",type=int,default=int(os.getenv("A55_PORT","8743")))
     parser.add_argument("--state",type=Path,default=Path(os.environ.get("A55_STATE",
         Path(os.getenv("XDG_STATE_HOME",Path.home()/".local/state"))/"a55-camera")))
     parser.add_argument("--models",type=Path,default=Path(os.getenv("A55_MODELS", Path(__file__).parent/"models")))
+    parser.add_argument("--address", help="Phone-facing host or IP and optional port for pair-qr")
+    parser.add_argument("--away", help="Optional away endpoint for pair-qr")
+    parser.add_argument("--qr-output",type=Path,help="Save the one-use QR as PNG")
     a = parser.parse_args()
+    if a.command=="pair-qr" and not a.address:
+        parser.error("Use --address with the desktop's LAN address or forwarded public address")
     os.umask(0o077)
     a.state.mkdir(exist_ok=True,parents=True,mode=0o700)
     cert,key,pin = identity(a.state)
@@ -67,6 +72,21 @@ def main():
     print(f"Certificate SHA-256: {pin}",flush=True)
     if a.command=="pair-code":
         print(f"Pairing code (5 minutes, one use): {store.pair_code()}",flush=True)
+        return
+    if a.command=="pair-qr":
+        import qrcode
+        payload = {"type":"a55-pair-v1","host":a.address,"pin":pin,"code":store.pair_code()}
+        if a.away:
+            payload["away"] = a.away
+        qr = qrcode.QRCode(border=4,error_correction=qrcode.constants.ERROR_CORRECT_M)
+        qr.add_data(json.dumps(payload,separators=(",",":")))
+        qr.make()
+        if a.qr_output:
+            with a.qr_output.open("xb") as file:
+                qr.make_image().save(file)
+            print(f"One-use QR saved to {a.qr_output} (expires in 5 minutes)")
+        else:
+            qr.print_ascii(tty=False,invert=True)
         return
     if a.command=="fingerprint":
         return
