@@ -1,0 +1,11 @@
+SM-A556B
+37
+CFA 0 PSNR bilinear 41.643 dB; edge-directed 47.350 dB
+CFA 1 PSNR bilinear 41.632 dB; edge-directed 47.508 dB
+CFA 2 PSNR bilinear 41.638 dB; edge-directed 47.613 dB
+CFA 3 PSNR bilinear 41.648 dB; edge-directed 47.525 dB
+1536x1024 synthetic CPU bilinear 54.7 ms; edge-directed 74.0 ms
+RAW_SENSOR · cropped 1536x1024 Bayer → 1532x1020 · edge-directed · mapped defects 0 · shading 0x0 · calibrated noise false · near-white WB samples 0.00% · CPU 73.9 ms
+1536x1024 synthetic CPU bilinear 55.1 ms; edge-directed 71.8 ms
+RAW_SENSOR · cropped 1536x1024 Bayer → 1532x1020 · edge-directed · mapped defects 0 · shading 0x0 · calibrated noise false · near-white WB samples 0.00% · CPU 71.8 ms
+PASS 4 CFAs, shading grid, uneven black levels and WB gains, hot map, CCM, source identity, crop, cancellation and singular calibration refusal
