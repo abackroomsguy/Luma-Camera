@@ -50,7 +50,7 @@ adb -s "$serial" shell am start -S -W -n dev.a55.probe/.Probe
 pid=$(adb -s "$serial" shell pidof dev.a55.probe | tr -d '\r')
 timeout 120 adb -s "$serial" logcat -d --pid="$pid" -s A55Camera:I A55Probe:I > device.log
 for pass in $(seq 1 36); do
-    if grep -q 'RESUME fps=' device.log; then break; fi
+    if grep -q 'VIDEO_PASS' device.log; then break; fi
     sleep 2
     adb -s "$serial" logcat -d --pid="$pid" -s A55Camera:I A55Probe:I > device.log
 done
@@ -66,5 +66,6 @@ expected = [("0.6","2","1"), ("1.0","2","1"), ("1.99","2","3"), ("2.0","0","1"),
 assert captures == expected, (captures, expected)
 resume = re.search(r"RESUME fps=([\d.]+)", lines)
 assert resume and float(resume[1]) > 0, "No rendered frames after camera restart"
-print("SM-A556B routing, captures and restart passed.")
+assert "VIDEO_PASS size=1280x720" in lines, "Video recording did not pass"
+print("SM-A556B routing, stills, restart and video passed.")
 PY

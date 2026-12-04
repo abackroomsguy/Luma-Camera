@@ -41,7 +41,7 @@ internal data class PreviewStats(
 
 /** All objects belong to the preview's EGL thread. Two result slots and at most one fence. */
 internal class LocalPreview(private val assets: AssetManager) {
-    private class Layer(val program: Int, val weights: Int, val inputs: Int, val outputs: Int)
+    private class Layer(val program: Int, val weights: Int, val outputs: Int, val sizeUniform: Int)
     private class Slot {
         var input = 0
         var output = 0
@@ -56,6 +56,8 @@ internal class LocalPreview(private val assets: AssetManager) {
     private var buffers = IntArray(0)
     private val fbo = IntArray(1)
     private var compositor = 0
+    private var compositorSize = -1
+    private var useHistory = -1
     private var fence = 0L
     private var pending = -1
     private var front = -1
@@ -212,7 +214,6 @@ internal class LocalPreview(private val assets: AssetManager) {
         glBindTexture(GL_TEXTURE_2D, slot.input)
         for ((i, layer) in layers.withIndex()) {
             glUseProgram(layer.program)
-            glUniform2i(glGetUniformLocation(layer.program, "size"), sourceWidth, sourceHeight)
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, layer.weights)
             if (i > 0) glBindTexture(GL_TEXTURE_2D_ARRAY, buffers[i - 1])
             glBindImageTexture(0, buffers[i], 0, true, 0, GL_WRITE_ONLY, GL_RGBA16F)
@@ -220,10 +221,7 @@ internal class LocalPreview(private val assets: AssetManager) {
             glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT or GL_TEXTURE_FETCH_BARRIER_BIT)
         }
         glUseProgram(compositor)
-        glUniform2i(glGetUniformLocation(compositor,"size"), sourceWidth, sourceHeight)
-        glUniform1i(glGetUniformLocation(compositor,"history"), 1)
-        glUniform1i(glGetUniformLocation(compositor,"useHistory"), if (previous != 0) 1 else 0)
-        glUniform1i(glGetUniformLocation(compositor,"predictions"), 2)
+        glUniform1i(useHistory, if (previous != 0) 1 else 0)
         glActiveTexture(GL_TEXTURE1)
         glBindTexture(GL_TEXTURE_2D, previous)
         glActiveTexture(GL_TEXTURE2)
@@ -252,10 +250,15 @@ internal class LocalPreview(private val assets: AssetManager) {
             glGenBuffers(1, storage, 0)
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, storage[0])
             glBufferData(GL_SHADER_STORAGE_BUFFER, size, weights, GL_STATIC_DRAW)
-            layers = layers + Layer(program, storage[0], inputs, outputs)
+            layers = layers + Layer(program, storage[0], outputs, glGetUniformLocation(program, "size"))
         }
         check(!data.hasRemaining())
         compositor = compute(COMPOSITOR)
+        glUseProgram(compositor)
+        compositorSize = glGetUniformLocation(compositor, "size")
+        useHistory = glGetUniformLocation(compositor, "useHistory")
+        glUniform1i(glGetUniformLocation(compositor, "history"), 1)
+        glUniform1i(glGetUniformLocation(compositor, "predictions"), 2)
         glGenFramebuffers(1, fbo, 0)
         model = chosen
     }
@@ -279,6 +282,13 @@ internal class LocalPreview(private val assets: AssetManager) {
             slot.input = texture(GL_TEXTURE_2D, GL_RGBA8,w,h)
             slot.output = texture(GL_TEXTURE_2D,GL_RGBA16F,w*2,h*2)
         }
+        // GL uniforms persist for the lifetime of the linked program. Dimensions change only on resize.
+        for (layer in layers) {
+            glUseProgram(layer.program)
+            glUniform2i(layer.sizeUniform, w, h)
+        }
+        glUseProgram(compositor)
+        glUniform2i(compositorSize, w, h)
         sourceWidth = w
         sourceHeight = h
         check(glGetError() == GL_NO_ERROR) { "Texture storage allocation failed" }
