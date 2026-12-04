@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageCms, ImageOps
 from models import restore, prompts
+from shared_luma import CAMERA_DESKTOP, shared_module
 
 
 def thumbnail(img, limit=832):
@@ -186,6 +187,18 @@ def process(folder, options, mark):
         )
     elif mode == "fusion":
         output, meta = fuse(inputs, int(options.get("scale", 1)), mark, names)
+    elif mode == "signature":
+        signature = shared_module("signature")
+        if signature is None:
+            raise ValueError("Install the shared Luma Signature processor")
+        graded, meta = signature.grade(
+            cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR),
+            style=options.get("style", "signature"),
+            strength=options.get("strength", 65),
+            mark=lambda percent, message: mark(.05 + .9 * percent / 100, message),
+            models=CAMERA_DESKTOP / "models",
+        )
+        output = Image.fromarray(cv2.cvtColor(graded, cv2.COLOR_BGR2RGB))
     else:
         output, meta = restore(mode, rgb, options, mark)
     if mode == "realesrgan":
@@ -215,11 +228,10 @@ def process(folder, options, mark):
     except (OSError, ValueError, SyntaxError):
         pass
     copied[305] = "Luma Gallery"
-    copied[270] = (
-        "AI-reconstructed photograph"
-        if meta.get("generative")
-        else "Restored photograph"
-    )
+    if mode == "signature":
+        copied[270] = f"Luma non-destructive development ({options.get('style', 'signature')})"
+    else:
+        copied[270] = "AI-reconstructed photograph" if meta.get("generative") else "Restored photograph"
     output.save(
         folder / "result.png",
         "PNG",

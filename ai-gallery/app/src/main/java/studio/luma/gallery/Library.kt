@@ -27,6 +27,34 @@ data class MediaItem(
     val owner: String = "",
 )
 
+private val cameraCaptureName = Regex(
+    """^(Lens-[0-9]{10,16}-[0-9a-f]{6,32})-(original-1|[0-9.]+x-digital|(?:signature|natural|extreme)-[0-9a-f-]+)\.jpg$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private val cameraCaptureFolders = setOf(
+    "DCIM/A55 Lens", "DCIM/Luma", "Pictures/A55 Lens/Enhanced", "Pictures/Luma/Enhanced",
+)
+
+private data class CapturePart(val item: MediaItem, val group: String, val kind: String)
+
+/** Only group matching files from Luma's capture directories and MediaStore volume. */
+internal fun cameraDevelopmentVariants(items: List<MediaItem>): List<Variant> {
+    val versions = items.mapNotNull { item ->
+        if (item.video || item.folder.trimEnd('/') !in cameraCaptureFolders) return@mapNotNull null
+        val match = cameraCaptureName.matchEntire(item.name) ?: return@mapNotNull null
+        val volume = item.uri.pathSegments.firstOrNull() ?: return@mapNotNull null
+        CapturePart(item, "$volume/${match.groupValues[1].lowercase()}", match.groupValues[2])
+    }
+    val originals = versions.filter { (item, _, kind) ->
+        item.folder.startsWith("DCIM/") && kind.equals("original-1", ignoreCase = true)
+    }.associate { (item, key, _) -> key to item.uri.toString() }
+    return versions.mapNotNull { (item, key, kind) ->
+        val source = originals[key] ?: return@mapNotNull null
+        if (kind.equals("original-1", ignoreCase = true)) null else Variant(item.uri.toString(), source)
+    }
+}
+
 @Entity data class Favorite(@PrimaryKey val uri: String)
 
 @Entity data class Variant(@PrimaryKey val uri: String, val source: String)

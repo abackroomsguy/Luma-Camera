@@ -25,6 +25,7 @@ from zeroconf import Zeroconf, ServiceInfo
 from pairing import Store, BodyLimit, Cancelled, identity
 from processing import process
 from models import capabilities
+from shared_luma import shared_module, validate_development
 
 DEFAULTS = dict(
     vram_budget_gib=8,
@@ -45,7 +46,7 @@ def config(store):
 
 
 def available():
-    return {
+    modes = {
         "opencv": {"name": "Natural · OpenCV", "scales": [1], "controls": []},
         "fusion": {
             "name": "Multi-frame fusion",
@@ -54,6 +55,13 @@ def available():
         },
         **capabilities(),
     }
+    if shared_module("signature") is not None:
+        modes["signature"] = {
+            "name": "Luma Signature",
+            "scales": [1],
+            "controls": ["style", "strength"],
+        }
+    return modes
 
 
 def app_for(home, host, port, admin):
@@ -108,7 +116,13 @@ def app_for(home, host, port, admin):
                 previous = stage
 
         try:
-            process(folder, opts, mark)
+            lease = shared_module("gpu_lease") if opts["model"] not in ("opencv", "fusion", "signature") else None
+            if lease is None:
+                process(folder, opts, mark)
+            else:
+                mark(.01, "Waiting for GPU")
+                with lease.claim_gpu(lambda: mark(.01, "Waiting for GPU")):
+                    process(folder, opts | {"cache_model": False}, mark)
             mark(0.99, "Publishing")
             with store.open() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -246,6 +260,7 @@ def app_for(home, host, port, admin):
                 settings["vram_budget_gib"] = cfg["vram_budget_gib"]
                 if settings["model"] not in await asyncio.to_thread(available):
                     raise ValueError("Model is unavailable")
+                validate_development(settings)
                 if settings["model"] != "fusion" and len(files) != 1:
                     raise ValueError("Select one source")
             except (TypeError, KeyError, ValueError) as e:

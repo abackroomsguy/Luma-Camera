@@ -8,7 +8,7 @@ Luma is a standalone Android gallery and local desktop restoration service. Inst
 
 Open a photograph to inspect it. Pinch or double-tap for detail, swipe at fitted size to change photos and pull down to dismiss. Tap once to hide the controls. The inspector uses a preview and a bounded region cache for supported formats. File information includes EXIF and an **Export original file** action that makes a byte-for-byte copy. Android codecs and embedded previews determine which RAW files can be viewed on a particular phone.
 
-**Edit** stores adjustment recipes locally and exports new JPEG, PNG or WebP files. **Enhance** sends originals to the paired desktop. Select multiple photos for individual batch jobs or select **Multi-frame fusion** for a sequence of the same subject. After an export, open the versions control in the viewer for a synchronized split, slider or hold-to-reveal comparison. [Editor controls and device measurements](docs/editor.md) · [Viewer interaction references](docs/design.md)
+**Edit** stores adjustment recipes locally and exports new JPEG, PNG or WebP files. **Style** offers eight offline grades. **Enhance → Luma Signature** applies scene-aware development to a separate version using the paired desktop. See the [development workflow and Pixel tests](docs/pixel-integration.md). **Enhance** sends originals to the paired desktop. Select multiple photos for individual batch jobs or select **Multi-frame fusion** for a sequence of the same subject. After an export, open the versions control in the viewer for a synchronized split, slider or hold-to-reveal comparison. [Editor controls and device measurements](docs/editor.md) · [Viewer interaction references](docs/design.md)
 
 ## Desktop setup
 
@@ -44,7 +44,7 @@ Natural uses conservative edge-preserving denoising, bounded deconvolution and s
 
 MediaStore edits use pending rows and unique names. AI outputs go to `Pictures/Luma/Enhanced` with matching JSON under `Download/Luma/Metadata`. The phone keeps variant links, recipes, favorites and job history. The desktop keeps its TLS keys, queue and completed artifacts in `~/.local/state/luma-gallery`. A completed desktop job contains `result.png`, `result.json` and small comparison previews. The worker removes its temporary uploaded source copies after processing. Reprocessing starts from the original on the phone.
 
-The conventional editor and desktop neural pipeline produce 8-bit sRGB derivatives. Original file bytes retain capture metadata, resolution, profiles and RAW data. The desktop uses Pillow, libheif and LibRaw for supported inputs. Very large photos are subject to codec, heap and output-pixel limits. Full-size Android editing can require a smaller export on memory-constrained devices. The gallery's single-worker queue serializes its GPU jobs. Other applications can consume GPU memory independently.
+The conventional editor and desktop neural pipeline produce 8-bit sRGB derivatives. Original file bytes retain capture metadata, resolution, profiles and RAW data. The desktop uses Pillow, libheif and LibRaw for supported inputs. Very large photos are subject to codec, heap and output-pixel limits. Full-size Android editing can require a smaller export on memory-constrained devices. The gallery's single-worker queue serializes its GPU jobs. Gallery and Camera share an exclusive GPU lease when their desktop services run under the same user and runtime directory.
 
 ## Build and verification
 

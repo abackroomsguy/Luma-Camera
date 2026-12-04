@@ -41,8 +41,20 @@ private data class PreviewRequest(
     val dragging: Boolean,
 )
 
-private data class EditRecipe(val levels: Map<String, Float> = emptyMap(), val lut: String = "") {
-    fun json() = JSONObject().put("levels", JSONObject(levels)).put("lut", lut).toString()
+private data class EditRecipe(
+    val levels: Map<String, Float> = emptyMap(),
+    val lut: String = "",
+    val style: PhotoStyle = PhotoStyle.AUTHENTIC,
+    val strength: Float = .65f,
+) {
+    fun json() = JSONObject()
+        .put("levels", JSONObject(levels))
+        .put("lut", lut)
+        .put("style", style.key)
+        .put("strength", strength.toDouble())
+        .toString()
+
+    fun developedLevels() = style.blend(levels, strength)
 
     companion object {
         fun parse(text: String): EditRecipe {
@@ -51,6 +63,8 @@ private data class EditRecipe(val levels: Map<String, Float> = emptyMap(), val l
             return EditRecipe(
                 levels.keys().asSequence().associateWith { levels.getDouble(it).toFloat() },
                 obj.optString("lut"),
+                PhotoStyle.lookup(obj.optString("style")),
+                obj.optDouble("strength", .65).toFloat().coerceIn(0f, 1f),
             )
         }
     }
@@ -58,6 +72,7 @@ private data class EditRecipe(val levels: Map<String, Float> = emptyMap(), val l
 
 private val sections =
     mapOf(
+        "Style" to PhotoStyle.entries.map { it.label },
         "Light" to listOf("Exposure", "Contrast", "Highlights", "Shadows", "Whites", "Blacks"),
         "Color" to listOf("Saturation", "Vibrance", "Temperature", "Tint"),
         "Detail" to listOf("Sharpness", "Clarity", "Dehaze", "Noise reduction", "Vignette"),
@@ -184,8 +199,9 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
             commit(recipe.copy(lut = ""))
         }
     }
+    val developed = remember(recipe) { recipe.developedLevels() }
     val currentPreview by
-        rememberUpdatedState(PreviewRequest(recipe.levels, cube, loadedLut == recipe.lut, dragging))
+        rememberUpdatedState(PreviewRequest(developed, cube, loadedLut == recipe.lut, dragging))
     LaunchedEffect(original) {
         val input = original ?: return@LaunchedEffect
         val small =
@@ -294,8 +310,12 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f))
             ToolRow {
                 sections.getValue(section).forEach { label ->
-                    ToolChoice(label, label == tool) {
+                    val chosen = if (section == "Style") label == recipe.style.label else label == tool
+                    ToolChoice(label, chosen) {
                         tool = label
+                        if (section == "Style") {
+                            commit(recipe.copy(style = PhotoStyle.entries.first { it.label == label }))
+                        }
                         if (section == "Looks") {
                             val levels =
                                 when (label) {
@@ -357,7 +377,31 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
                     }
                 }
             }
-            if (section == "Looks")
+            if (section == "Style") {
+                if (recipe.style == PhotoStyle.SIGNATURE) Text(
+                    "Local grade. Scene-aware development is available in Enhance.",
+                    Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Slider(
+                        value = recipe.strength,
+                        onValueChange = {
+                            dragging = true
+                            recipe = recipe.copy(strength = it)
+                        },
+                        onValueChangeFinished = {
+                            dragging = false
+                            commit(recipe)
+                        },
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "Style strength" },
+                    )
+                    Text("${(recipe.strength * 100).roundToInt()}%")
+                }
+            } else if (section == "Looks")
                 ToolRow {
                     TextButton(onClick = { lutPicker.launch(arrayOf("*/*")) }) {
                         Text("Load .cube LUT")
@@ -524,7 +568,7 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
                                             context,
                                             item.uri,
                                             item.name,
-                                            current.levels,
+                                            current.developedLevels(),
                                             filter,
                                             edge,
                                             EditFormat.valueOf(format),

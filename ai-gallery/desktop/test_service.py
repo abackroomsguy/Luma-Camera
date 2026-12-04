@@ -83,6 +83,55 @@ class GalleryTests(unittest.TestCase):
             404,
         )
 
+    def test_signature_development(self):
+        headers = self.pair()
+        if "signature" not in self.client.get("/models", headers=headers).json()["models"]:
+            self.skipTest("Camera Signature module is unavailable")
+        source = io.BytesIO()
+        Image.new("RGB", (81, 52), "#7496ae").save(source, "PNG")
+        pixels = source.getvalue()
+        options = {"model": "signature", "style": "aviation", "strength": 65}
+        def submit(opts):
+            return self.client.post(
+                "/jobs",
+                headers=headers,
+                data={"options": json.dumps(opts), "request_id": str(uuid4())},
+                files={"images": ("dedicated-fixture.png", pixels, "image/png")},
+            )
+        self.assertEqual(submit(options | {"strength": "strong"}).status_code, 422)
+        begin = {"sizes": [len(pixels)], "request_id": str(uuid4())}
+        invalid = self.client.post(
+            "/uploads", headers=headers, json=begin | {"options": options | {"style": "invalid"}},
+        )
+        self.assertEqual(invalid.status_code, 422)
+        response = self.client.post("/uploads", headers=headers, json=begin | {"options": options})
+        self.assertEqual(response.status_code, 200, response.text)
+        job = response.json()["id"]
+        self.assertEqual(
+            self.client.put(f"/uploads/{job}/0?offset=0", headers=headers, content=pixels).status_code, 200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/uploads/{job}/finish", headers=headers,
+                json={"hashes": [hashlib.sha256(pixels).hexdigest()]},
+            ).status_code,
+            200,
+        )
+        path = "/jobs/" + job
+        with self.client.websocket_connect(path + "/progress", headers=headers) as ws:
+            for _ in range(120):
+                status = ws.receive_json()
+                if status["status"] not in ("running", "queued"):
+                    break
+            self.assertEqual(status["status"], "done", status)
+        self.assertEqual(self.client.get(path, headers=self.pair()).status_code, 404)
+        metadata = self.client.get(path + "/result.json", headers=headers).json()
+        self.assertEqual(metadata["original_hash"], hashlib.sha256(pixels).hexdigest())
+        developed = self.client.get(path + "/result.png", headers=headers).content
+        with Image.open(io.BytesIO(developed)) as image:
+            self.assertEqual(image.size, (81, 52))
+            self.assertNotEqual(image.getpixel((40, 26)), (116, 150, 174))
+
     def test_queue(self):
         headers = self.pair()
         self.assertEqual(self.client.get("/models").status_code, 401)

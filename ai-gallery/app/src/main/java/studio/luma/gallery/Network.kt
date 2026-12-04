@@ -511,7 +511,8 @@ class EnhanceWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
                 val name =
                     externalItem(c, Uri.parse(job.source)).name.substringBeforeLast('.').take(70) +
                         "_" +
-                        json.getString("model") +
+                        (if (json.optString("model") == "signature") PhotoStyle.lookup(json.optString("style")).key
+                         else json.getString("model")) +
                         "_" +
                         jid.take(8)
                 val resolver = c.contentResolver

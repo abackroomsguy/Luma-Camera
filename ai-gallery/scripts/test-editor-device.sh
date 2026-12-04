@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
 : "${KOTLIN_HOME:?Set KOTLIN_HOME to the standalone Kotlin compiler directory}"
 : "${EXIF_JAR:?Set EXIF_JAR to classes.jar extracted from AndroidX ExifInterface 1.4.1}"
+: "${ADB_SERIAL:?Set ADB_SERIAL to the device under test}"
+: "${LUMA_ADB_LOCK:?Set LUMA_ADB_LOCK to the exclusive lock for that device}"
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 bt="$ANDROID_HOME/build-tools/35.0.0"
 lib="$KOTLIN_HOME/lib"
@@ -12,7 +14,7 @@ work="$PWD/app/build/editor-probe"
 main=app/src/main/java/studio/luma/gallery
 probe=app/src/benchmark
 mkdir -p "$work/dex"
-"$KOTLIN_HOME/bin/kotlinc" "$main/ColorGrade.kt" "$main/EditorRender.kt" "$probe/kotlin/studio/luma/gallery/EditorProbe.kt" \
+"$KOTLIN_HOME/bin/kotlinc" "$main/ColorGrade.kt" "$main/PhotoStyle.kt" "$main/EditorRender.kt" "$probe/kotlin/studio/luma/gallery/EditorProbe.kt" \
     -cp "$platform:$EXIF_JAR:$lib/kotlinx-coroutines-core-jvm.jar" -d "$work/probe.jar"
 if [[ -n ${R8_JAR:-} ]]; then
     dexer=(java -cp "$R8_JAR" com.android.tools.r8.D8)
@@ -29,9 +31,8 @@ if [[ ! -f $work/debug.jks ]]; then
         -keyalg RSA -validity 3650 -dname CN=LumaEditorTest
 fi
 "$bt/apksigner" sign --ks "$work/debug.jks" --ks-pass pass:android --out "$work/probe.apk" "$work/aligned.apk"
-exec 9>>/tmp/a55-adb.lock
+exec 9>>"$LUMA_ADB_LOCK"
 flock -x 9
-adb install -r -t "$work/probe.apk"
-adb shell am instrument -w studio.luma.gallery.editortest/studio.luma.gallery.EditorProbe | tee "$work/instrumentation.txt"
+adb -s "$ADB_SERIAL" install -r -t "$work/probe.apk"
+adb -s "$ADB_SERIAL" shell am instrument -w studio.luma.gallery.editortest/studio.luma.gallery.EditorProbe | tee "$work/instrumentation.txt"
 grep -q 'All editor assertions passed' "$work/instrumentation.txt"
-adb logcat -d -s LumaEditorProbe:I | tail -10

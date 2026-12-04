@@ -10,6 +10,7 @@ import uuid
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 from PIL import Image
+from shared_luma import validate_development
 
 CHUNK = 1 << 20
 MAX_UPLOAD = 1 << 30
@@ -56,6 +57,7 @@ def routes(app, store, queue, auth, available, config):
                     return describe(old)
             if options["model"] not in await asyncio.to_thread(available):
                 raise ValueError("Model unavailable")
+            validate_development(options)
             if options["model"] != "fusion" and len(sizes) != 1:
                 raise ValueError("Expected one source")
         except (ValueError, TypeError, KeyError) as e:

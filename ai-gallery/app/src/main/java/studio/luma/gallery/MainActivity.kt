@@ -1,6 +1,7 @@
 package studio.luma.gallery
 
 import android.Manifest
+import android.app.Activity
 import android.content.*
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -95,7 +96,7 @@ private val cameraAlbums =
 private val special =
     listOf("Favorites", "Recently added", "Camera", "AI enhanced", "RAW", "Screenshots", "Videos")
 
-private fun matches(m: MediaItem, album: String?, favorites: List<String>) =
+private fun matches(m: MediaItem, album: String?, favorites: Collection<String>) =
     when (album) {
         null -> true
         "Favorites" -> m.uri.toString() in favorites
@@ -120,7 +121,7 @@ private fun matches(m: MediaItem, album: String?, favorites: List<String>) =
 private fun Gallery(a: MainActivity) {
     val db = remember { LibraryDb.get(a).catalog() }
     val favorites by db.favorites().collectAsState(emptyList())
-    val groups by db.groups().collectAsState(emptyList())
+    val linkedGroups by db.groups().collectAsState(emptyList())
     val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     var media by remember { mutableStateOf(emptyList<MediaItem>()) }
@@ -149,6 +150,12 @@ private fun Gallery(a: MainActivity) {
             if (external != null && media.none { it.uri == external?.uri }) media + external!!
             else media
         }
+    val cameraGroups by produceState(emptyList<Variant>(), library) {
+        value = withContext(Dispatchers.Default) { cameraDevelopmentVariants(library) }
+    }
+    val groups = remember(linkedGroups, cameraGroups) { (linkedGroups + cameraGroups).distinctBy { it.uri } }
+    val sourceByVersion = remember(groups) { groups.associate { it.uri to it.source } }
+    val versionsBySource = remember(groups) { groups.groupBy { it.source } }
     val item = library.firstOrNull { it.uri.toString() == current }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { reload++ }
     val importUris: (List<Uri>) -> Unit = { uris ->
@@ -160,8 +167,12 @@ private fun Gallery(a: MainActivity) {
     }
     val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia(), importUris)
     val filePicker = rememberLauncherForActivityResult(OpenMultipleDocuments(), importUris)
+    var discardSource by rememberSaveable { mutableStateOf<String?>(null) }
     val trash =
-        rememberLauncherForActivityResult(StartIntentSenderForResult()) {
+        rememberLauncherForActivityResult(StartIntentSenderForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK && discardSource != null)
+                current = discardSource
+            discardSource = null
             selected = emptySet()
             reload++
         }
@@ -216,39 +227,41 @@ private fun Gallery(a: MainActivity) {
         )
             permission.launch(permissions())
     }
-    val filtered =
-        remember(media, album, favorites, query, groups) {
-            val subset =
-                media.filter {
-                    matches(it, album, favorites) &&
-                        (query.isBlank() ||
-                            it.name.contains(query, true) ||
-                            it.folder.contains(query, true))
-                }
-            if (album == "Recently added") subset.sortedByDescending { it.added } else subset
+    val selectedAlbum = album
+    val searchText = query.trim()
+    val currentMedia = media
+    val currentFavorites = favorites
+    val filtered by produceState(emptyList<MediaItem>(), currentMedia, selectedAlbum, currentFavorites, searchText) {
+        value = withContext(Dispatchers.Default) {
+            val marked = currentFavorites.toHashSet()
+            val subset = currentMedia.filter {
+                matches(it, selectedAlbum, marked) &&
+                    (searchText.isEmpty() || it.name.contains(searchText, true) || it.folder.contains(searchText, true))
+            }
+            if (selectedAlbum == "Recently added") subset.sortedByDescending { it.added } else subset
         }
-    val folders = remember(media) { media.groupBy { it.folder }.toSortedMap() }
-    val cells =
-        remember(filtered) {
+    }
+    val folders by produceState(emptyMap<String, List<MediaItem>>(), currentMedia) {
+        value = withContext(Dispatchers.Default) { currentMedia.groupBy { it.folder }.toSortedMap() }
+    }
+    val gridPhotos = filtered
+    val cells by produceState(emptyList<GridCell>(), gridPhotos) {
+        value = withContext(Dispatchers.Default) {
             val zone = ZoneId.systemDefault()
             val dateFormat = DateTimeFormatter.ofPattern("EEE, d MMM yyyy")
             buildList {
                 var previous: LocalDate? = null
-                for (photo in filtered) {
+                for (photo in gridPhotos) {
                     val day = Instant.ofEpochMilli(photo.date).atZone(zone).toLocalDate()
                     if (day != previous) {
-                        add(
-                            GridCell(
-                                date = day.format(dateFormat),
-                                sectionStart = photo.uri.toString(),
-                            )
-                        )
+                        add(GridCell(date = day.format(dateFormat), sectionStart = photo.uri.toString()))
                         previous = day
                     }
                     add(GridCell(media = photo))
                 }
             }
         }
+    }
 
     val grid = rememberLazyGridState()
     fun closeViewer() {
@@ -275,13 +288,12 @@ private fun Gallery(a: MainActivity) {
             else -> tab = "Photos"
         }
     }
-    val source = groups.find { it.uri == current }?.source ?: current
+    val source = sourceByVersion[current] ?: current
     val variants =
-        remember(library, groups, source) {
+        remember(library, versionsBySource, source) {
+            val versionUris = versionsBySource[source].orEmpty().mapTo(mutableSetOf()) { it.uri }
             listOfNotNull(library.find { it.uri.toString() == source }) +
-                library.filter { m ->
-                    groups.any { it.source == source && it.uri == m.uri.toString() }
-                }
+                if (versionUris.isEmpty()) emptyList() else library.filter { it.uri.toString() in versionUris }
         }
     val haptic = LocalHapticFeedback.current
     SharedTransitionLayout {
@@ -339,6 +351,16 @@ private fun Gallery(a: MainActivity) {
                                     screen = "enhance"
                                 },
                                 { share(a, listOf(item)) },
+                                onDiscardVersion = if (source != null && item.uri.toString() != source) ({
+                                    runCatching {
+                                        val request = MediaStore.createTrashRequest(a.contentResolver,listOf(item.uri),true)
+                                        discardSource = source
+                                        trash.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                                    }.onFailure {
+                                        discardSource = null
+                                        message = it.localizedMessage ?: "Could not discard this version"
+                                    }
+                                }) else null,
                             )
                         }
                 }

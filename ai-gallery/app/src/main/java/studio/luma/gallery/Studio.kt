@@ -274,7 +274,10 @@ internal fun Enhance(items: List<MediaItem>, back: () -> Unit, desktop: () -> Un
             .optJSONArray("scales")
             ?.let { arr -> (0 until arr.length()).map { arr.getInt(it).toString() } }
             .orEmpty()
-    val neural = id !in listOf("", "fusion", "opencv")
+    val development = id == "signature"
+    val neural = id !in listOf("", "fusion", "opencv", "signature")
+    var photoStyle by rememberSaveable { mutableStateOf(PhotoStyle.SIGNATURE.key) }
+    var photoStrength by rememberSaveable { mutableFloatStateOf(.65f) }
     val guided = id == "supir"
     var scale by remember(id) { mutableStateOf(scales.firstOrNull() ?: "1") }
     var context by rememberSaveable { mutableStateOf("") }
@@ -347,6 +350,7 @@ internal fun Enhance(items: List<MediaItem>, back: () -> Unit, desktop: () -> Un
             .associate {
                 it to
                     when (it) {
+                        "signature" -> "Luma Signature"
                         "opencv" -> "Natural"
                         "realesrgan" -> "Extreme · Real-ESRGAN"
                         "swinir" -> "Super resolution · SwinIR"
@@ -360,6 +364,10 @@ internal fun Enhance(items: List<MediaItem>, back: () -> Unit, desktop: () -> Un
             put("model", id)
             put("scale", scale.toInt())
             put("enhancement_mode", labels[id])
+            if (development) {
+                put("style", photoStyle)
+                put("strength", (photoStrength * 100).roundToInt())
+            }
             if (id == "realesrgan") put("restoration_strength", fidelityBlend.toDouble())
             if (neural) {
                 put("precision", precision)
@@ -451,6 +459,15 @@ internal fun Enhance(items: List<MediaItem>, back: () -> Unit, desktop: () -> Un
                             Choice("Output", scales.map { "${it}×" }, "${scale}×") {
                                 scale = it.removeSuffix("×")
                             }
+                        if (development) {
+                            Choice(
+                                "Style", PhotoStyle.entries.map { it.label }, PhotoStyle.lookup(photoStyle).label,
+                            ) { label ->
+                                photoStyle = PhotoStyle.entries.first { it.label == label }.key
+                            }
+                            Text("Style strength · ${(photoStrength * 100).roundToInt()}%")
+                            Slider(photoStrength, { photoStrength = it })
+                        }
                         if (id == "realesrgan")
                             Range("Restoration strength", fidelityBlend, 0f..1f) {
                                 fidelityBlend = it

@@ -15,6 +15,8 @@ import kotlinx.coroutines.runBlocking
 
 /** Self-targeted instrumentation exercises synthetic, probe-owned MediaStore photographs. */
 class EditorProbe : Instrumentation() {
+    private val measurements = mutableListOf<String>()
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         start()
@@ -24,7 +26,7 @@ class EditorProbe : Instrumentation() {
         val result = Bundle()
         try {
             runBlocking { exercise(targetContext) }
-            result.putString("stream", "All editor assertions passed")
+            result.putString("stream", measurements.joinToString("\n", postfix = "\nAll editor assertions passed"))
             finish(android.app.Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", e.stackTraceToString())
@@ -32,8 +34,13 @@ class EditorProbe : Instrumentation() {
         }
     }
 
+    private fun record(message: String) {
+        measurements += message
+        android.util.Log.i("LumaEditorProbe", message)
+    }
+
     private suspend fun exercise(context: Context) {
-        android.util.Log.i("LumaEditorProbe", "device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
+        record("device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
         val source = Bitmap.createBitmap(1120, 747, Bitmap.Config.ARGB_8888)
         val row =
             IntArray(source.width) { x ->
@@ -58,10 +65,7 @@ class EditorProbe : Instrumentation() {
             val milliseconds = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
             check(photo !== source && photo.getPixel(320, 82) != source.getPixel(320, 82))
             check(source.getPixel(320, 82) == row[320])
-            android.util.Log.i(
-                "LumaEditorProbe",
-                "preview 1120x747 iteration=$iteration ms=$milliseconds",
-            )
+            record("preview 1120x747 iteration=$iteration ms=$milliseconds")
             photo.recycle()
         }
         val rotated = renderEdit(source, mapOf("Quarter turn" to 1f), null, false)
@@ -69,10 +73,14 @@ class EditorProbe : Instrumentation() {
         val cropped =
             renderEdit(source, mapOf("Crop left" to .5f, "Crop bottom" to .4f), null, false)
         check(cropped.width in 1 until source.width && cropped.height in 1 until source.height)
-        android.util.Log.i(
-            "LumaEditorProbe",
-            "PASS neutral identity, independent output, original pixels, rotation dimensions, crop dimensions",
-        )
+        check(PhotoStyle.AVIATION.blend(emptyMap(), 0f).isEmpty())
+        check(PhotoStyle.AUTHENTIC.blend(levels, 1f) === levels)
+        check(PhotoStyle.entries.size == 8)
+        val developed = renderEdit(source, PhotoStyle.AVIATION.blend(emptyMap(), .65f), null, false)
+        check(developed.getPixel(320, 82) != source.getPixel(320, 82))
+        check(source.getPixel(320, 82) == row[320])
+        developed.recycle()
+        record("PASS neutral identity, original pixels, rotation, cropping, and local style strength")
         exportProbe(context, source)
         cropped.recycle()
         rotated.recycle()
@@ -129,10 +137,7 @@ class EditorProbe : Instrumentation() {
                 check(exif.getAttribute(ExifInterface.TAG_MODEL) == "Synthetic editor test")
                 check(exif.getAttribute(ExifInterface.TAG_ORIENTATION) == "1")
                 check(digest() == initial && output != source)
-                android.util.Log.i(
-                    "LumaEditorProbe",
-                    "PASS ${format.name} export, dimensions, EXIF, original digest; ms=${(SystemClock.elapsedRealtimeNanos()-start)/1_000_000.0}",
-                )
+                record("PASS ${format.name} export, dimensions, EXIF, original digest; ms=${(SystemClock.elapsedRealtimeNanos()-start)/1_000_000.0}")
                 result.recycle()
             }
         } finally {

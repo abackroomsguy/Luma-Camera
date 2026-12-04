@@ -773,6 +773,7 @@ fun Viewer(
     onEdit: () -> Unit,
     onEnhance: () -> Unit,
     onShare: () -> Unit,
+    onDiscardVersion: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val group = remember(variants, item) { (variants + item).distinctBy { it.uri } }
@@ -1040,6 +1041,12 @@ fun Viewer(
                                 if (item.uri == v.uri) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface,
                         )
+                    }
+                    if (onDiscardVersion != null) {
+                        TextButton(onClick = {
+                            sheet = null
+                            onDiscardVersion()
+                        }) { Text("Discard this version") }
                     }
                     HorizontalDivider()
                     Text(
