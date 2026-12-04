@@ -89,8 +89,12 @@ def _semantic_hint(small, models):
         for label, score in best:
             if score < .2:
                 break
-            if label in {"airliner", "warplane", "wing", "space shuttle"}:
+            if label in {"airliner", "airship", "warplane", "wing", "space shuttle"}:
                 return "aircraft", label
+            if label in {"groom", "ballplayer", "scuba diver"}:
+                return "portrait", label
+            if label in {"bakery", "restaurant", "library", "barbershop", "studio couch", "wardrobe", "bookcase"}:
+                return "indoor", label
             if label in {"church", "palace", "castle", "monastery", "fountain", "dome", "mosque", "bell cote"}:
                 return "architecture", label
             if label in {"pizza", "plate", "cheeseburger", "hotdog", "ice cream", "guacamole", "bagel", "burrito",
@@ -140,7 +144,7 @@ def _analyse(small, models):
         scene, label = _semantic_hint(small, models)
         if scene is None:
             center = skin[skin.shape[0]//4:3*skin.shape[0]//4+1, skin.shape[1]//4:3*skin.shape[1]//4+1]
-            if float(np.mean(center)) > .24:
+            if float(np.mean(center)) > .33 and float(np.mean(center) - np.mean(skin)) > .12:
                 scene = "portrait"
             elif high-median > .44 and lo < .19:
                 scene = "backlit"
@@ -171,6 +175,8 @@ def _recipe(style, scene, levels):
             r = replace(r,vibrance=.11,texture=.12,dehaze=.10,sky_control=.08)
         elif scene == "sunset":
             r = replace(r,exposure_ev=0,shadows=.045,highlights=.10,vibrance=.075,sky_control=.04,warmth=.012)
+        elif scene == "indoor":
+            r = replace(r,shadows=.068,highlights=.09,vibrance=.05,denoise=.20)
         elif scene == "food":
             r = replace(r,shadows=.055,vibrance=.09,texture=.12,warmth=.016)
         elif scene == "backlit":
