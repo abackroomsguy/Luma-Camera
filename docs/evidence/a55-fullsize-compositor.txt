@@ -1,0 +1,10 @@
+Galaxy A55 5G SM-A556B, synthetic 4000×3000 JPEG, 1000×750 reference/developed chart pair
+All tests ran on device in the private dev.luma.fullsizeprobe cache under /tmp/a55-adb.lock.
+Case 0 uses encoded landscape pixels. Case 1 adds EXIF orientation 6. Case 2 stores physically rotated JPEG pixels.
+The registered low-frequency gain map uses the 12 MP ISP JPEG for spatial detail. Confidence is a gradient agreement score.
+Log excerpts from the final probe follow.
+ native chart bar contrast=100.0 developed=107.914635
+ case=0 pixels=4000x3000 match=0.98281586 rotation=0 dx=0.0 dy=0.0 elapsedMs=649
+ case=1 pixels=3000x4000 match=0.9831474 rotation=90 dx=0.0 dy=0.0 elapsedMs=774
+ case=2 pixels=3000x4000 match=0.9832656 rotation=90 dx=0.0 dy=0.0 elapsedMs=546
+ PASS full-size JPEG reference composition

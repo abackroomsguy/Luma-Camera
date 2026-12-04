@@ -38,10 +38,20 @@ internal object FullSizeDevelopment {
         val h=(input.height/crop).roundToInt().coerceIn(1,input.height)
         val left=(input.width-w)/2
         val top=(input.height-h)/2
-        val scaled=Bitmap.createBitmap(GRID,GRID,Bitmap.Config.ARGB_8888)
+        // A single bilinear downscale takes a handful of point samples per grid
+        // cell. Multiple half-size low-pass steps avoid aliasing native JPEG detail
+        // into the registration signal. The largest scratch image is 288² ARGB.
+        val size=min(GRID*4,min(w,h)).coerceAtLeast(GRID)
+        var scaled=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888)
         return try {
-            Canvas(scaled).drawBitmap(input,Rect(left,top,left+w,top+h),Rect(0,0,GRID,GRID),
+            Canvas(scaled).drawBitmap(input,Rect(left,top,left+w,top+h),Rect(0,0,size,size),
                 Paint(Paint.FILTER_BITMAP_FLAG))
+            while (scaled.width>GRID) {
+                val next=max(GRID,scaled.width/2)
+                val smaller=Bitmap.createScaledBitmap(scaled,next,next,true)
+                scaled.recycle()
+                scaled=smaller
+            }
             IntArray(GRID*GRID).also { scaled.getPixels(it,0,GRID,0,0,GRID,GRID) }
         } finally { scaled.recycle() }
     }

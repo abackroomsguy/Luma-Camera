@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.luma.fullsizeprobe">
+  <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
+  <application android:label="Luma synthetic texture test">
+    <activity android:name=".FullSizeProbe" android:exported="true"/>
+  </application>
+</manifest>
