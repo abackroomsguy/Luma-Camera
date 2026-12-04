@@ -1,0 +1,12 @@
+SM-A556B
+37
+YUV420 SDR · neutral · registered temporal fusion · 5/5 frames · 256x192 → 256x192 · crop 1.000x · bracket false · motion/occlusion rejected 6.2% · hot outliers 0 · dark 3.0% · clipped 7.1% · gradient 19.7 · align 239.8 ms · render 145.7 ms · CPU · (0.00,0.00; r=1.00; gain=1.00), (0.50,-0.25; r=0.85; gain=1.00), (0.00,0.50; r=0.87; gain=1.01), (0.50,0.50; r=0.86; gain=1.00), (-1.25,0.50; r=0.83; gain=1.00)
+Static flat patch PSNR base=31.285 dB fusion=39.640 dB
+Moving patch PSNR base=31.003 dB aligned-average=14.225 dB fusion=34.679 dB
+Clipped reference ramp 255→255; fused two patch means 243.92→245.33
+YUV420 SDR · neutral · phase-diverse shift-and-add · 5/5 frames · 256x192 → 512x384 · crop 1.000x · bracket false · motion/occlusion rejected 2.5% · hot outliers 0 · dark 0.9% · clipped 7.2% · gradient 16.6 · align 175.3 ms · render 97.3 ms · CPU · (0.00,0.00; r=1.00; gain=1.00), (0.50,-0.25; r=0.95; gain=1.00), (0.00,0.50; r=0.98; gain=1.00), (0.50,0.50; r=0.95; gain=1.00), (-1.25,0.25; r=0.93; gain=1.00)
+Subpixel chart 2x PSNR bilinear=28.976 dB reconstruction=32.966 dB
+Neutral sRGB color patches max channel error 1 code values (8-bit)
+1920x1440 temporal bench YUV420 SDR · signature · registered temporal fusion · 3/3 frames · 1920x1440 → 1920x1440 · crop 1.000x · bracket false · motion/occlusion rejected 1.2% · hot outliers 0 · dark 1.8% · clipped 6.9% · gradient 5.7 · align 118.5 ms · render 694.7 ms · CPU · (0.00,0.00; r=1.00; gain=1.00), (0.50,0.25; r=0.68; gain=1.00), (0.25,0.50; r=0.69; gain=1.00)
+1920x1440 temporal bench YUV420 SDR · signature · registered temporal fusion · 3/3 frames · 1920x1440 → 1920x1440 · crop 1.000x · bracket false · motion/occlusion rejected 1.2% · hot outliers 0 · dark 1.8% · clipped 6.9% · gradient 5.7 · align 116.7 ms · render 700.5 ms · CPU · (0.00,0.00; r=1.00; gain=1.00), (0.50,0.25; r=0.68; gain=1.00), (0.25,0.50; r=0.69; gain=1.00)
+PASS exposure, motion masks, sample reconstruction, blur rejection, night outlier and persistent point, color, flat-frame fallback, cancellation

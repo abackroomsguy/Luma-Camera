@@ -94,6 +94,31 @@ internal object BurstFusion {
         return median.coerceIn(.08f,12f)
     }
 
+    /** Reject a low-detail auxiliary even if its broad outlines still correlate. */
+    private fun detailSurvives(ref:ComputationalFrame,f:ComputationalFrame,s:Registration,expected:FloatArray):Boolean {
+        var energyRef=0.0
+        var energyFrame=0.0
+        var seen=0
+        val step=(min(f.width,f.height)/64).coerceAtLeast(2)
+        val dx=s.dx.roundToInt()
+        val dy=s.dy.roundToInt()
+        for(y in abs(dy)+2 until f.height-abs(dy)-2 step step) for(x in abs(dx)+2 until f.width-abs(dx)-2 step step) {
+            val p=y*f.width+x
+            val q=p+dy*f.width+dx
+            val r=byteValue(ref.y,p)
+            val v=byteValue(f.y,q)
+            if(r !in 18..236 || v !in 18..236) continue
+            val ax=byteValue(ref.y,p-1)+byteValue(ref.y,p+1)-2*r
+            val ay=byteValue(ref.y,p-f.width)+byteValue(ref.y,p+f.width)-2*r
+            val bx=expected[byteValue(f.y,q-1)]+expected[byteValue(f.y,q+1)]-2*expected[v]
+            val by=expected[byteValue(f.y,q-f.width)]+expected[byteValue(f.y,q+f.width)]-2*expected[v]
+            energyRef+=min(70,abs(ax))+min(70,abs(ay))
+            energyFrame+=min(70f,abs(bx))+min(70f,abs(by))
+            seen++
+        }
+        return seen<40 || energyRef<seen*5.0 || energyFrame>=energyRef*.38
+    }
+
     private fun confidence(ref:ComputationalFrame,f:ComputationalFrame,s:Registration,expected:FloatArray,
                            noise:Float):FloatArray {
         val columns=(f.width+BLOCK-1)/BLOCK
@@ -162,6 +187,7 @@ internal object BurstFusion {
                 val idx=sameGray.binarySearch(linear)
                 if(idx>=0) idx.toFloat() else (-idx-1).coerceIn(0,255).toFloat()
             }
+            if(!detailSurvives(ref,f,shift,expected)) continue
             inputs.add(Observation(f,shift,scale,expected,confidence(ref,f,shift,expected,noise)))
         }
         val alignmentMs=(System.nanoTime()-started)/1e6
@@ -187,7 +213,8 @@ internal object BurstFusion {
                 "vivid" -> -.05f
                 else -> 0f
             }*scene.shadows*power
-            val edited=lum*(1f+lift*(1f-lum).coerceAtLeast(0f))
+            val contrast=when(style) { "vivid" -> .17f; "signature" -> .075f; else -> 0f }*power
+            val edited=lum*(1f+(lift+contrast*(lum-.21f))*(1f-lum).coerceAtLeast(0f))
             val knee=if(bracket) .72f else 1f
             val rolled=if(edited<=knee) edited else knee+(1f-knee)*(1f-exp(-(edited-knee)/max(.001f,1f-knee)))
             if(lum<.0001f) 1f else rolled/lum
@@ -208,6 +235,7 @@ internal object BurstFusion {
             for(col in 0 until ow) {
                 val x=(left+(col+.5f)*sx-.5f).coerceIn(0f,maxX)
                 var baseY=samplePlane(ref.y,w,x,y)
+                var defective=false
                 if(inspectHot && baseY>218f && inputs.size>=3 && x>1f && y>1f && x<maxX-1 && y<maxY-1) {
                     // Keep compact genuine light sources unless two independently aligned observations contradict the reference.
                     val ix=x.roundToInt()
@@ -228,7 +256,7 @@ internal object BurstFusion {
                             for(vv in -1..1) for(uu in -1..1) peak=max(peak,byteValue(plane,at+vv*w+uu))
                             if(peak<=neighbors+15) { seenDark++;sum+=samplePlane(plane,w,tx,ty) }
                         }
-                        if(seenDark>=2) {baseY=sum/seenDark;correctedHot++}
+                        if(seenDark>=2) {baseY=sum/seenDark;defective=true;correctedHot++}
                     }
                 }
                 val cell=(y.toInt()/BLOCK)*columns+x.toInt()/BLOCK
@@ -238,6 +266,7 @@ internal object BurstFusion {
                 var green=0f
                 var blue=0f
                 var total=0f
+                var hasLocalSupport=false
                 var r0=0f
                 var g0=0f
                 var b0=0f
@@ -276,7 +305,7 @@ internal object BurstFusion {
                         val wx=(1f-abs(tx-nx)/.68f).coerceIn(0f,1f)
                         val wy=(1f-abs(ty-ny)/.68f).coerceIn(0f,1f)
                         val closeness=wx*wy
-                        code=byteValue(f.y,ny*w+nx).toFloat()
+                        if(!(refFrame && defective)) code=byteValue(f.y,ny*w+nx).toFloat()
                         weight*=closeness*closeness
                     }
                     val yy=(code-color.lumaOffset)*color.lumaScale
@@ -286,6 +315,7 @@ internal object BurstFusion {
                     val gg=color.linear(yy-color.gu*cb-color.gv*cr)*o.gain
                     val bb=color.linear(yy+color.bu*cb)*o.gain
                     weight*=hdrWeight
+                    if(!refFrame && weight>.015f) hasLocalSupport=true
                     if(refFrame && sr) {
                         val original=(baseY-color.lumaOffset)*color.lumaScale
                         r0=color.linear(original+color.rv*cr)
@@ -295,6 +325,7 @@ internal object BurstFusion {
                     red+=weight*rr;green+=weight*gg;blue+=weight*bb;total+=weight
                 }
                 if(sr) { // Stabilize uncovered phases and moving features with bilinear reference pixels.
+                    if(!hasLocalSupport) { red=0f;green=0f;blue=0f;total=0f }
                     val baseWeight=(.55f-total).coerceIn(.045f,.55f)
                     red+=baseWeight*r0;green+=baseWeight*g0;blue+=baseWeight*b0;total+=baseWeight
                 }

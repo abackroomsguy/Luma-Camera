@@ -122,7 +122,47 @@ fun main(args:Array<String>) {
     println(sr.diagnostics)
     println("Subpixel chart 2x PSNR bilinear=%.3f dB reconstruction=%.3f dB".format(interpolated,reconstructed))
     check(reconstructed>interpolated+.1) { "No measured gain on known sampling phases" }
-    val still=BurstFusion.develop(List(3){base},profile="natural",reconstruct=true)
+    // Validate a real failure mode: broad edges can still align on a heavily defocused frame.
+    val blur=ByteArray(W*H){ i ->
+        val x=(i%W).coerceIn(3,W-4)
+        val y=(i/W).coerceIn(3,H-4)
+        var sum=0
+        for(ky in -3..3)for(kx in -3..3)sum+=byteValue(base.y,(y+ky)*W+x+kx)
+        (sum/49).toByte()
+    }
+    val rejectedBlur=BurstFusion.develop(listOf(base,base.copy(y=blur)),profile="neutral")
+    check(rejectedBlur.diagnostics.contains("1/2 frames")) { "Severely defocused input accepted" }
+    val repeated=List(3){base}
+    val stuck=(156*W+59)
+    val damaged=base.y.copyOf().also { it[stuck]=(-1).toByte() }
+    val repaired=BurstFusion.develop(listOf(base.copy(y=damaged),base,base),profile="night",strength=0f)
+    check(abs((repaired.argb[stuck] and 255)-94)<20)
+    val star=BurstFusion.develop(List(3){ base.copy(y=damaged) },profile="night",strength=0f)
+    check((star.argb[stuck] and 255)>245)
+    // Full-range Rec.601 chart from eight known sRGB samples. Use constant blocks to avoid chroma-edge ambiguity.
+    val palette=listOf(0x356692,0x92725a,0x4f823e,0xc84825,0x635387,0x858585,0xe2c24b,0x236b6c)
+    val yc=ByteArray(W*H)
+    val cb=ByteArray(W*H/4)
+    val cr=ByteArray(W*H/4)
+    for(ycRow in 0 until H)for(xc in 0 until W){
+        val rgb=palette[xc/(W/8)]
+        val r=(rgb ushr 16) and 255
+        val g=(rgb ushr 8) and 255
+        val b=rgb and 255
+        val l=.299*r+.587*g+.114*b
+        yc[ycRow*W+xc]=l.roundToInt().toByte()
+        cb[(ycRow/2)*(W/2)+xc/2]=((b-l)/1.772+128).roundToInt().toByte()
+        cr[(ycRow/2)*(W/2)+xc/2]=((r-l)/1.402+128).roundToInt().toByte()
+    }
+    val colors=BurstFusion.develop(listOf(base.copy(y=yc,u=cb,v=cr)),profile="Neutral",strength=0f)
+    var colorError=0
+    for(i in palette.indices){
+        val out=colors.argb[H/2*W+i*(W/8)+W/16]
+        for(shift in listOf(16,8,0)) colorError=max(colorError,abs(((out ushr shift) and 255)-((palette[i] ushr shift) and 255)))
+    }
+    println("Neutral sRGB color patches max channel error $colorError code values (8-bit)")
+    check(colorError<=2)
+    val still=BurstFusion.develop(repeated,profile="natural",reconstruct=true)
     check(still.width==W && !still.diagnostics.contains("phase-diverse"))
     val flat=base.copy(y=ByteArray(W*H){127})
     val fallback=BurstFusion.develop(listOf(base,flat),profile="neutral")
@@ -132,6 +172,10 @@ fun main(args:Array<String>) {
     dest?.let {
         ppm(File(it,"fusion-reference.ppm"),W,H){ i -> gray(orig(i)) }
         ppm(File(it,"fusion-result.ppm"),W,H){ i -> result.argb[i] }
+        ppm(File(it,"fusion-naive.ppm"),W,H){ i ->
+            val idx=(i/W).coerceIn(2,H-3)*W+(i%W).coerceIn(3,W-3)
+            gray(naive(idx))
+        }
         ppm(File(it,"fusion-truth.ppm"),W,H){ i -> gray(truth(i)) }
         ppm(File(it,"sr-interpolation.ppm"),sr.width,sr.height){ i ->
             gray(samplePlane(detail[0].y,W,x(i).toFloat().coerceIn(0f,W-1.001f),y(i).toFloat().coerceIn(0f,H-1.001f)).toDouble()) }
@@ -139,8 +183,8 @@ fun main(args:Array<String>) {
         ppm(File(it,"sr-truth.ppm"),sr.width,sr.height){ i -> gray(independentTruth(i)) }
     }
     if(args.contains("--timing")) {
-        val s=frames(4.0,move=true,w=1440,h=1080,offsets=phases.take(3))
-        repeat(2) { println("1440x1080 temporal bench "+BurstFusion.develop(s,profile="Signature").diagnostics) }
+        val s=frames(4.0,move=true,w=1920,h=1440,offsets=phases.take(3))
+        repeat(2) { println("1920x1440 temporal bench "+BurstFusion.develop(s,profile="Signature").diagnostics) }
     }
-    println("PASS exposure, motion masks, sample reconstruction, flat-frame fallback, cancellation")
+    println("PASS exposure, motion masks, sample reconstruction, blur rejection, night outlier and persistent point, color, flat-frame fallback, cancellation")
 }
