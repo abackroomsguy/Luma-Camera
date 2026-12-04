@@ -1,0 +1,28 @@
+{
+  "device": "Samsung Galaxy A55 5G SM-A556B",
+  "reference_application": "com.sec.android.app.camera via ACTION_IMAGE_CAPTURE",
+  "candidate_source": "Luma full-resolution main ID 0 uncropped ISP JPEG",
+  "procedure": "Two deliberate sequential captures. Only the test package output URI and its private candidate JPEG were read. Both test source files removed after comparison.",
+  "reference": {
+    "focal_mm": 5.54,
+    "iso": 160.0,
+    "seconds": 0.01,
+    "aperture": 1.8,
+    "source_pixels": [
+      4080,
+      3060
+    ]
+  },
+  "candidate": {
+    "focal_mm": 5.54,
+    "iso": 380.0,
+    "seconds": 0.030303030303030304,
+    "aperture": 1.8,
+    "source_pixels": [
+      4080,
+      3060
+    ]
+  },
+  "comparison": "declined",
+  "reason": "Shutter speeds differ by more than one stop."
+}
