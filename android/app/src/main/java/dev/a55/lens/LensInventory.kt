@@ -30,6 +30,10 @@ internal class Lens(val id: String, val c: C) {
         preview.filter { abs(it.width.toDouble() / it.height - ratio) < 0.02 }
             .ifEmpty { preview }.maxByOrNull { area(it) }
     }
+    val previewWidthFraction = if (sensor != null && preview != null)
+        (preview.width.toFloat() / preview.height * sensor.height / sensor.width).coerceAtMost(1f) else 1f
+    val previewHeightFraction = if (sensor != null && preview != null)
+        (preview.height.toFloat() / preview.width * sensor.width / sensor.height).coerceAtMost(1f) else 1f
     val previewFps = preview?.let { size ->
         val duration = streams.getOutputMinFrameDuration(SurfaceTexture::class.java, size)
         val limit = if (duration > 0) (1e9 / duration).toInt() else 30
@@ -109,7 +113,19 @@ internal class LensInventory(private val manager: CameraManager) {
             else ultra?.let { it.horizontalPower / .6f } ?: main?.horizontalPower ?: l.horizontalPower
         return (z * power / l.horizontalPower).coerceAtLeast(1f)
     }
-    fun equivalent(z: Float,lens: Lens): Float = lens.equivalent * crop(z,lens)
+    fun previewCrop(z: Float, l: Lens): Float {
+        val crop = crop(z, l)
+        // Camera2 can center-crop a physical sensor to produce the configured preview aspect.
+        // The Pixel telephoto's 4:3 stream already magnifies its wider native still horizontally.
+        return if (isPinned(l)) (crop * l.previewWidthFraction).coerceAtLeast(1f) else crop
+    }
+
+    fun equivalent(z: Float,lens: Lens): Float {
+        // Report the horizontal field of view on a common main-sensor reference across modules.
+        val reference = main?.equivalent
+        return if (isPinned(lens) && reference != null) reference * z.coerceAtLeast(minimumZoom())
+        else lens.equivalent * crop(z,lens)
+    }
 
     fun label(camera: Lens?): String = when {
         camera == null -> ""

@@ -1,0 +1,112 @@
+Google Pixel 10 · Android 17 (API 37)
+Camera2 public IDs: 0, 1
+Concurrent camera sets: {{0, 1}}
+Logical rear: 0 · pinned physical UW 3; main 2; tele 4 · application zoom 0.5557734–100 · transfer points [2.0, 6.0] · HAL zoom range [0.5557734, 20.0]
+Lens facing 0 = front, 1 = back. Stabilization 0 = off, 1 = on. AF 0 = off, 1 = auto, 4 = continuous picture.
+
+ID 0 · facing 1 · hardware level 1
+Physical member IDs [2, 3, 4] · capabilities [0, 1, 2, 3, 5, 6, 9, 11, 18, 19]
+Sensor 6.4x4.8 mm · focal [4.53] mm · active Rect(0, 0 - 4000, 3000)
+Pixel array 4000x3000 · max-resolution pixel array null
+JPEG 4000x3000, 3840x2160, 4000x2000, 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 4000x2256 · selected 4000x3000 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [24, 24], [15, 30], [24, 30], [30, 30], [15, 60], [60, 60] · distortion modes [0, 1]
+RAW 4000x3000 · manual sensor true · ISO [30, 7518] · sensor exposure ns [56968, 16000002085]
+AF modes [0, 1, 2, 3, 4, 5] · minimum focus distance 20.0 dpt
+Optical stabilization [0, 1] · video stabilization [0, 1, 2]
+Apertures [1.7] · native 35 mm equivalent 24.499723 mm
+Camera2 zoom ratio [0.5557734, 20.0] · YUV 4000x3000, 3840x2160, 4000x2000, 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 4000x2256
+Maximum-resolution JPEG null · RAW null
+Dynamic range profiles [1, 2] · high-speed video 1280x720 [30, 120], [30, 240], [120, 120], [240, 240], 1920x1080 [30, 120], [30, 240], [120, 120], [240, 240]
+AE steps [-24, 24] × 1/6 EV · hardware digital zoom limit 20.0
+Camera extensions 4 JPEG 1920x1080, 1920x1440, 2560x1280, 2688x1512, 2560x1920, 3264x1836, 3264x2448, 3840x2160, 4000x3000
+Physical member 2 of logical 0
+ID 2 · facing 1 · hardware level 1
+Physical member IDs [] · capabilities [0, 1, 2, 3, 5, 6, 9, 18, 19]
+Sensor 6.4x4.8 mm · focal [4.53] mm · active Rect(0, 0 - 4000, 3000)
+Pixel array 4000x3000 · max-resolution pixel array null
+JPEG 4000x3000, 3840x2160, 4000x2000, 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 4000x2256 · selected 4000x3000 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [24, 24], [15, 30], [24, 30], [30, 30], [15, 60], [60, 60] · distortion modes [0, 1]
+RAW 4000x3000 · manual sensor true · ISO [30, 7518] · sensor exposure ns [56968, 16000002085]
+AF modes [0, 1, 2, 3, 4, 5] · minimum focus distance 20.0 dpt
+Optical stabilization [0, 1] · video stabilization [0, 1, 2]
+Apertures [1.7] · native 35 mm equivalent 24.499723 mm
+Camera2 zoom ratio [1.0, 20.0] · YUV 4000x3000, 3840x2160, 4000x2000, 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 4000x2256
+Maximum-resolution JPEG null · RAW null
+Dynamic range profiles [1, 2] · high-speed video 1280x720 [30, 120], [30, 240], [120, 120], [240, 240], 1920x1080 [30, 120], [30, 240], [120, 120], [240, 240]
+AE steps [-24, 24] × 1/6 EV · hardware digital zoom limit 20.0
+Physical member 3 of logical 0
+ID 3 · facing 1 · hardware level 1
+Physical member IDs [] · capabilities [0, 1, 2, 3, 5, 6, 9, 18, 19]
+Sensor 4.71296x3.4944 mm · focal [1.854] mm · active Rect(0, 0 - 4208, 3120)
+Pixel array 4208x3120 · max-resolution pixel array null
+JPEG 4032x3024, 4000x3000, 4032x2268, 3840x2160, 4000x2000, 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 4208x3120 · selected 4208x3120 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [24, 24], [15, 30], [24, 30], [30, 30], [15, 60], [60, 60] · distortion modes [0, 1]
+RAW 4208x3120 · manual sensor true · ISO [52, 5000] · sensor exposure ns [11546, 16000001544]
+AF modes [0] · minimum focus distance 1.6666666 dpt
+Optical stabilization [0] · video stabilization [0, 1, 2]
+Apertures [2.2] · native 35 mm equivalent 13.672233 mm
+Camera2 zoom ratio [1.0, 8.0] · YUV 4032x3024, 4000x3000, 4032x2268, 3840x2160, 4000x2000, 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 4208x3120
+Maximum-resolution JPEG null · RAW null
+Dynamic range profiles [1, 2] · high-speed video 1280x720 [30, 120], [30, 240], [120, 120], [240, 240], 1920x1080 [30, 120], [30, 240], [120, 120], [240, 240]
+AE steps [-24, 24] × 1/6 EV · hardware digital zoom limit 8.0
+Physical member 4 of logical 0
+ID 4 · facing 1 · hardware level 1
+Physical member IDs [] · capabilities [0, 1, 2, 3, 5, 6, 18, 19]
+Sensor 4.85072x3.33792 mm · focal [14.2] mm · active Rect(0, 0 - 3976, 2736)
+Pixel array 3976x2736 · max-resolution pixel array null
+JPEG 3976x2736, 3840x2160, 3264x2448, 3264x1836, 2688x1512, 2560x1920, 2560x1280, 2048x1536, 1920x1920, 1920x1440, 1920x1080, 1920x960, 1792x1008, 1600x1200, 1440x1080, 1344x1008, 1280x960, 1280x720, 1080x1080, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144 · selected 3976x2736 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [24, 24], [15, 30], [24, 30], [30, 30], [15, 60], [60, 60] · distortion modes [0, 1]
+RAW 3976x2736 · manual sensor true · ISO [48, 4615] · sensor exposure ns [46377, 16000000968]
+AF modes [0, 1, 2, 3, 4, 5] · minimum focus distance 1.25 dpt
+Optical stabilization [0, 1] · video stabilization [0, 1, 2]
+Apertures [3.05] · native 35 mm equivalent 104.341446 mm
+Camera2 zoom ratio [1.0, 20.0] · YUV 3976x2736, 3840x2160, 3264x2448, 3264x1836, 2688x1512, 2560x1920, 2560x1280, 2048x1536, 1920x1920, 1920x1440, 1920x1080, 1920x960, 1792x1008, 1600x1200, 1440x1080, 1344x1008, 1280x960, 1280x720, 1080x1080, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144
+Maximum-resolution JPEG null · RAW null
+Dynamic range profiles [1, 2] · high-speed video 
+AE steps [-24, 24] × 1/6 EV · hardware digital zoom limit 20.0
+
+ID 1 · facing 0 · hardware level 1
+Physical member IDs [5, 6] · capabilities [0, 1, 2, 3, 5, 6, 11, 18, 19]
+Sensor 4.1968x2.98656 mm · focal [2.74] mm · active Rect(0, 0 - 3440, 2448)
+Pixel array 3440x2448 · max-resolution pixel array null
+JPEG 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 3440x2448 · selected 3440x2448 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [15, 24], [24, 24], [15, 30], [24, 30], [30, 30], [15, 60], [60, 60] · distortion modes [0, 1]
+RAW 3440x2448 · manual sensor true · ISO [45, 4324] · sensor exposure ns [46377, 1000000932]
+AF modes [0, 1, 2, 3, 4, 5] · minimum focus distance 5.0 dpt
+Optical stabilization [0] · video stabilization [0, 1, 2]
+Apertures [2.2] · native 35 mm equivalent 23.015106 mm
+Camera2 zoom ratio [0.8958333, 10.0] · YUV 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 3440x2448
+Maximum-resolution JPEG null · RAW null
+Dynamic range profiles [1, 2] · high-speed video 
+AE steps [-24, 24] × 1/6 EV · hardware digital zoom limit 10.0
+Camera extensions 4 JPEG 1920x1080, 1920x1440, 2560x1280, 2688x1512, 2560x1920, 3264x1836, 3264x2448, 3440x2448
+Physical member 5 of logical 1
+ID 5 · facing 0 · hardware level 1
+Physical member IDs [] · capabilities [0, 1, 2, 3, 5, 6, 13, 18, 19]
+Sensor 4.6848x3.33792 mm · focal [2.74] mm · active Rect(0, 0 - 3840, 2736)
+Pixel array 3840x2736 · max-resolution pixel array null
+JPEG 3840x2160, 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 3840x2736 · selected 3840x2736 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [15, 24], [24, 24], [15, 30], [24, 30], [30, 30], [15, 60], [60, 60] · distortion modes [0, 1]
+RAW 3840x2736 · manual sensor true · ISO [45, 4324] · sensor exposure ns [47168, 1000000932]
+AF modes [0, 1, 2, 3, 4, 5] · minimum focus distance 5.0 dpt
+Optical stabilization [0] · video stabilization [0, 1, 2]
+Apertures [2.2] · native 35 mm equivalent 20.609207 mm
+Camera2 zoom ratio [1.0, 10.0] · YUV 3840x2160, 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 3840x2736
+Maximum-resolution JPEG null · RAW null
+Dynamic range profiles [1, 2] · high-speed video 
+AE steps [-24, 24] × 1/6 EV · hardware digital zoom limit 10.0
+Physical member 6 of logical 1
+ID 6 · facing 0 · hardware level 1
+Physical member IDs [] · capabilities [0, 1, 2, 3, 5, 6, 18, 19]
+Sensor 4.1968x2.98656 mm · focal [2.74] mm · active Rect(0, 0 - 3440, 2448)
+Pixel array 3440x2448 · max-resolution pixel array null
+JPEG 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 3440x2448 · selected 3440x2448 · preview 1920x1440 · requested AE FPS [15, 30]
+AE FPS ranges [15, 15], [15, 24], [24, 24], [15, 30], [24, 30], [30, 30], [15, 60], [60, 60] · distortion modes [0, 1]
+RAW 3440x2448 · manual sensor true · ISO [45, 4324] · sensor exposure ns [46377, 1000000932]
+AF modes [0, 1, 2, 3, 4, 5] · minimum focus distance 5.0 dpt
+Optical stabilization [0] · video stabilization [0, 1, 2]
+Apertures [2.2] · native 35 mm equivalent 23.015106 mm
+Camera2 zoom ratio [1.0, 8.0] · YUV 3264x2448, 3264x1836, 2560x1920, 2688x1512, 1920x1920, 2560x1280, 2048x1536, 1920x1440, 1920x1080, 1600x1200, 1920x960, 1792x1008, 1440x1080, 1344x1008, 1280x960, 1080x1080, 1280x720, 1024x768, 1024x576, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240, 176x144, 3440x2448
+Maximum-resolution JPEG null · RAW null
+Dynamic range profiles [1, 2] · high-speed video 
+AE steps [-24, 24] × 1/6 EV · hardware digital zoom limit 8.0

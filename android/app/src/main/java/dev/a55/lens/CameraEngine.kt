@@ -356,6 +356,7 @@ class CameraEngine(
 
     private fun selected() = inventory?.route(desiredZoom)
     fun digitalCrop(): Float = selected()?.let { inventory?.crop(desiredZoom,it) } ?: 1f
+    fun navigationCrop(): Float = selected()?.let { inventory?.previewCrop(desiredZoom,it) } ?: 1f
     fun fieldEquivalentMm(zoom: Float = desiredZoom): Float {
         val db = inventory ?: return 0f
         val where = zoom.coerceIn(db.minimumZoom(),100f)
@@ -416,7 +417,7 @@ class CameraEngine(
                 prepareLens(wanted)
                 activeZoom=desiredZoom
                 val frameZoom=activeZoom
-                val frameCrop=db.crop(frameZoom,wanted)
+                val frameCrop=db.previewCrop(frameZoom,wanted)
                 updateRenderer { it.crop=frameCrop; it.zoom=frameZoom }
                 try { configure(opened,wanted) } catch (e: Exception) { failed("Physical lens ${wanted.id}: ${e.message}") }
             } else closeCamera()
@@ -424,7 +425,7 @@ class CameraEngine(
         }
         activeZoom=desiredZoom
         val frameZoom = activeZoom
-        val frameCrop = db.crop(frameZoom,wanted)
+        val frameCrop = db.previewCrop(frameZoom,wanted)
         updateRenderer { it.crop=frameCrop; it.zoom=frameZoom }
         if (device!=null || opening || closing) return
         open(wanted)
@@ -628,18 +629,24 @@ class CameraEngine(
     fun focus(x:Float,y:Float,lock:Boolean=false) = post {
         val l=lens ?: return@post
         val a=l.c.get(C.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return@post
-        val z=inventory!!.crop(activeZoom,l)
+        val db=inventory ?: return@post
+        val pinned=db.isPinned(l)
+        val z=db.previewCrop(activeZoom,l)
         val angle=(l.orientation-display+360)%360
         val rotated=angle%180!=0
-        val aspect=if (rotated) a.height().toFloat()/a.width() else a.width().toFloat()/a.height()
+        val stream=l.preview
+        val nativeAspect=if (pinned && stream != null) stream.width.toFloat()/stream.height else a.width().toFloat()/a.height()
+        val aspect=if (rotated) 1f/nativeAspect else nativeAspect
         val viewAspect=width.toFloat()/height.coerceAtLeast(1)
         val u=(x.coerceIn(0f,1f)-0.5f)*min(1f,viewAspect/aspect)/z
         val v=(y.coerceIn(0f,1f)-0.5f)*min(1f,aspect/viewAspect)/z
-        val uv=when(angle) { 90 -> v to -u; 180 -> -u to -v; 270 -> -v to u; else -> u to v }
-        val rw=max(8,(a.width()*0.1f/z).roundToInt()).coerceAtMost(a.width())
-        val rh=max(8,(a.height()*0.1f/z).roundToInt()).coerceAtMost(a.height())
-        val left=(a.centerX()+uv.first*a.width()-rw/2).roundToInt().coerceIn(a.left,a.right-rw)
-        val top=(a.centerY()+uv.second*a.height()-rh/2).roundToInt().coerceIn(a.top,a.bottom-rh)
+        val (sensorU,sensorV)=when(angle) { 90 -> v to -u; 180 -> -u to -v; 270 -> -v to u; else -> u to v }
+        val widthFraction=if (pinned) l.previewWidthFraction else 1f
+        val heightFraction=if (pinned) l.previewHeightFraction else 1f
+        val rw=max(8,(a.width()*widthFraction*0.1f/z).roundToInt()).coerceAtMost(a.width())
+        val rh=max(8,(a.height()*heightFraction*0.1f/z).roundToInt()).coerceAtMost(a.height())
+        val left=(a.centerX()+sensorU*a.width()*widthFraction-rw/2).roundToInt().coerceIn(a.left,a.right-rw)
+        val top=(a.centerY()+sensorV*a.height()*heightFraction-rh/2).roundToInt().coerceIn(a.top,a.bottom-rh)
         if (lock && focusLocked) {
             focusLocked=false; focusArea=null; cancelFocusTrigger=true
             repeatPreview()
