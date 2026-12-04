@@ -1,0 +1,28 @@
+{
+  "route": "desktop HTTPS and WSS via router public IPv4 and external TCP 40000",
+  "unauthenticated_ping_http": 401,
+  "paired_ping_http": 204,
+  "preview_size": [
+    384,
+    288
+  ],
+  "preview_first_frame_ms": 1333.0,
+  "staged_upload_bytes": 14760387,
+  "download_size": [
+    4096,
+    3072
+  ],
+  "gpu_processing": {
+    "mode": "NATURAL",
+    "model": "swinir",
+    "generative": false,
+    "backend": "pytorch",
+    "digital_crop": 10.0,
+    "frames_received": 1,
+    "frames_fused": 1,
+    "fusion_grid": 1,
+    "width": 4096,
+    "height": 3072,
+    "processing_ms": 734.5
+  }
+}
