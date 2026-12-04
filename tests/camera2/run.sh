@@ -21,14 +21,21 @@ zip -q -0 base.apk classes.dex
 "$bt/zipalign" -f 4 base.apk aligned.apk
 "$bt/apksigner" sign --ks "$key" --ks-pass pass:android --out probe.apk aligned.apk
 # Keep install, launches, and measurements exclusive across projects.
-exec 9>/tmp/a55-adb.lock
+serial=${LUMA_TEST_SERIAL:-RZCX90L84PH}
+case "$serial" in
+    RZCX90L84PH) lock=/tmp/a55-adb.lock ;;
+    59101FDCR000CT) lock=/tmp/luma-pixel-adb.lock
+        [[ ${1:-} == --benchmark ]] || { echo "Use the physical-routing probe for Pixel still tests."; exit 2; } ;;
+    *) echo "No exclusive test lock configured for this serial" >&2; exit 2 ;;
+esac
+exec 9>"$lock"
 flock -x 9
-adb install -r -g probe.apk
+adb -s "$serial" install -r -g probe.apk
 if [[ ${1:-} == --benchmark ]]; then
-    adb shell am start -S -W -n dev.a55.probe/.Probe --ez benchmark true --ez fixed "${2:-false}"
-    pid=$(adb shell pidof dev.a55.probe | tr -d '\r')
+    adb -s "$serial" shell am start -S -W -n dev.a55.probe/.Probe --ez benchmark true --ez fixed "${2:-false}"
+    pid=$(adb -s "$serial" shell pidof dev.a55.probe | tr -d '\r')
     for pass in $(seq 1 36); do
-        adb logcat -d --pid="$pid" -s A55Preview:I A55Probe:I > device.log
+        adb -s "$serial" logcat -d --pid="$pid" -s A55Preview:I A55Probe:I > device.log
         if grep -q 'BENCH_DONE' device.log; then
             cat device.log
             echo "Benchmark log saved in $work/device.log"
@@ -39,16 +46,16 @@ if [[ ${1:-} == --benchmark ]]; then
     cat device.log
     exit 1
 fi
-adb shell am start -S -W -n dev.a55.probe/.Probe
-pid=$(adb shell pidof dev.a55.probe | tr -d '\r')
-timeout 120 adb logcat -d --pid="$pid" -s A55Camera:I A55Probe:I > device.log
+adb -s "$serial" shell am start -S -W -n dev.a55.probe/.Probe
+pid=$(adb -s "$serial" shell pidof dev.a55.probe | tr -d '\r')
+timeout 120 adb -s "$serial" logcat -d --pid="$pid" -s A55Camera:I A55Probe:I > device.log
 for pass in $(seq 1 36); do
     if grep -q 'RESUME fps=' device.log; then break; fi
     sleep 2
-    adb logcat -d --pid="$pid" -s A55Camera:I A55Probe:I > device.log
+    adb -s "$serial" logcat -d --pid="$pid" -s A55Camera:I A55Probe:I > device.log
 done
 cat device.log
-adb shell run-as dev.a55.probe cat files/camera2-diagnostics.txt > diagnostics.txt
+adb -s "$serial" shell run-as dev.a55.probe cat files/camera2-diagnostics.txt > diagnostics.txt
 echo "Camera2 log and diagnostics saved in $work"
 python3 - <<'PY'
 import re

@@ -31,6 +31,22 @@ class CameraActivity : Activity() {
     private lateinit var presets: LinearLayout
     private lateinit var pro: LinearLayout
     private lateinit var dial: Wheel
+    private lateinit var wheelPanel: FrameLayout
+    private lateinit var wheelReadout: TextView
+    private lateinit var reveal: WheelReveal
+    private lateinit var pinch: ZoomGesture
+    private var touchingZoom = false
+    private var zoomRequestPending = false
+    private var zoomSettled = false
+    private var displayedPhysicalId: String? = null
+    private var showLensFeedback = false
+    private var uiStops = stops
+    private var lastMinimum = Float.NaN
+    private val dismissWheel = Runnable { if (!touchingZoom) toggleWheel(false) }
+    private val submitZoom = Runnable {
+        zoomRequestPending = false
+        engine.setZoom(zoom, zoomSettled)
+    }
     private lateinit var dialKey: Icon
     private lateinit var shutter: Icon
     private lateinit var album: FrameLayout
@@ -224,11 +240,8 @@ class CameraActivity : Activity() {
     internal var focusDistance: Float? = null
     internal var wb = 1
     private var countdown = false
-    private var shotMode = "OFF"
-    private var shotModel = "auto"
     internal var latest: Uri? = null
     private val history = mutableListOf<Uri>()
-    private var lastHaptic = 1f
     private var navTime = 0L
     private var returnTime = 0L
     private var returnFps = 0f
@@ -268,7 +281,7 @@ class CameraActivity : Activity() {
         texture=TextureView(this);finder.addView(texture)
         liveImage=imageLayer();finder.addView(liveImage)
         stillOverlay=imageLayer();finder.addView(stillOverlay)
-        marks=FinderOverlay(this);finder.addView(marks)
+        marks=FinderOverlay(this).apply { contentDescription="Camera viewfinder" };finder.addView(marks)
         navBox=FrameLayout(this).apply { background=shape(0x99000000.toInt(),4,0x88ffffff.toInt());setPadding(dp(2),dp(2),dp(2),dp(2));visibility=View.GONE }
         nav=ImageView(this).apply { scaleType=ImageView.ScaleType.FIT_CENTER }
         navBox.addView(nav)
@@ -297,7 +310,7 @@ class CameraActivity : Activity() {
         root.addView(readout)
         message=label("",12).apply {setPadding(dp(10),0,dp(10),0);background=shape(0xbe151515.toInt(),15);visibility=View.GONE;maxLines=2}
         root.addView(message)
-        engine=CameraEngine(this,texture,::cameraStatus,::captured)
+        engine=CameraEngine(this,texture,::cameraStatus,{ remember(it.photo) })
         desktop=Desktop(this,{ tell(it) },::remember)
         panels=Panels(this)
         toolbar=LinearLayout(this).apply { gravity=Gravity.CENTER }
@@ -322,7 +335,19 @@ class CameraActivity : Activity() {
         presets=LinearLayout(this).apply {gravity=Gravity.CENTER;background=shape(0x90101113.toInt(),24)}
         root.addView(presets)
         presetHighlight = shape(0xb6454546.toInt(),20)
-        dial=Wheel(this,{ changeZoom(it, false) },{ engine.setZoom(zoom) }).apply {visibility=View.GONE;contentDescription="Radial zoom wheel"};root.addView(dial)
+        wheelPanel=FrameLayout(this).apply { visibility=View.GONE }
+        wheelReadout=label("",15,GOLD).apply {
+            contentDescription="Zoom framing"
+            setShadowLayer(dp(3).toFloat(),0f,1f,Color.BLACK)
+        }
+        dial=Wheel(this,{ changeZoom(it, false) },::trackWheel).apply {
+            contentDescription="Radial zoom wheel"
+            isClickable=true
+        }
+        wheelPanel.addView(dial,FrameLayout.LayoutParams(-1,-1).apply { topMargin=dp(30) })
+        wheelPanel.addView(wheelReadout,FrameLayout.LayoutParams(-2,dp(26),Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        root.addView(wheelPanel)
+        reveal=WheelReveal(wheelPanel,dp(18).toFloat()) { refreshZoom() }
         carousel=LinearLayout(this).apply{gravity=Gravity.CENTER};root.addView(carousel)
         pro=LinearLayout(this).apply {gravity=Gravity.CENTER;background=shape(0xbb161618.toInt(),8);visibility=View.GONE};root.addView(pro)
         exposureButton=label("EV  0",11).apply {setOnClickListener{panels.exposure()}}
@@ -406,16 +431,19 @@ class CameraActivity : Activity() {
         place(presets,fx+(fw-stripWidth)/2,stripY,stripWidth,dp(38))
         place(readout,fx,stripY-dp(25),fw,dp(20))
         place(pro,fx+(fw-min(fw,dp(260)))/2,stripY-dp(69),min(fw,dp(260)),dp(36))
-        place(dial,fx,stripY-dp(84),fw,dp(84))
+        val wheelHeight=min(dp(116),(stripY-fy-dp(45)).coerceAtLeast(dp(70)))
+        place(wheelPanel,fx,stripY-dp(4)-wheelHeight,fw,wheelHeight)
         place(message,fx+dp(12),fy+dp(if(landscape)50 else 10),fw-dp(24),dp(38))
         val navLp=navBox.layoutParams as FrameLayout.LayoutParams
         navLp.width=dp(if(landscape)100 else 78);navLp.height=dp(if(landscape)75 else 104);navLp.topMargin=dp(if(landscape)48 else 12);navBox.layoutParams=navLp
     }
     private fun installGestures(){
-        val scale=ScaleGestureDetector(this,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
-            override fun onScale(d:ScaleGestureDetector):Boolean{changeZoom(zoom*d.scaleFactor,false);return true}
-            override fun onScaleEnd(d:ScaleGestureDetector){engine.setZoom(zoom)}
-        })
+        pinch=ZoomGesture(
+            { x,y -> modal==null && (contains(dial,x,y) || (contains(marks,x,y) &&
+                !contains(presets,x,y) && !contains(pro,x,y) && !contains(toolbar,x,y))) },
+            { x,y -> contains(dial,x,y) },
+            { trackWheel(true) }, { changeZoom(zoom*it,false) }, { dial.dragBy(it) }, { trackWheel(false) }
+        )
         var sx=0f;var sy=0f;var startEv=0;var multi=false;var held=false
         val hold=Runnable {
             held=true
@@ -424,7 +452,6 @@ class CameraActivity : Activity() {
             marks.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
         marks.setOnTouchListener { v,e ->
-            scale.onTouchEvent(e)
             when(e.actionMasked){
                 MotionEvent.ACTION_DOWN->{
                     sx=e.x;sy=e.y;multi=false;startEv=ev;held=false
@@ -459,6 +486,22 @@ class CameraActivity : Activity() {
         }
     }
 
+    private val viewPosition=IntArray(2)
+    private fun contains(view:View,x:Float,y:Float):Boolean {
+        if (!view.isShown) return false
+        view.getLocationInWindow(viewPosition)
+        return x>=viewPosition[0] && x<viewPosition[0]+view.width && y>=viewPosition[1] && y<viewPosition[1]+view.height
+    }
+
+    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        if (::pinch.isInitialized && pinch.dispatch(event) {
+            val cancel=MotionEvent.obtain(event)
+            cancel.action=MotionEvent.ACTION_CANCEL
+            try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+        }) return true
+        return super.dispatchTouchEvent(event)
+    }
+
     private fun selectMode(i:Int){
         if (mode == modes[i] || videoBusy) return
         mode=modes[i]
@@ -491,13 +534,22 @@ class CameraActivity : Activity() {
         previewOverlay.visibility = if(prefs.getBoolean("previewOverlay",false)) View.VISIBLE else View.GONE
     }
     private fun refreshZoom(){
+        val minimum=engine.minimumZoom()
+        if (minimum!=lastMinimum) {
+            lastMinimum=minimum
+            dial.minimum=minimum
+            val transitions=engine.lensTransitionZooms()
+            uiStops=(listOf(minimum)+stops.drop(1)+transitions).distinct().sorted().toFloatArray()
+            dial.setStops(uiStops)
+            presetGroup=-1
+        }
         val group = if (zoom >= 15f) 1 else 0
         if (group != presetGroup) {
             presetGroup = group
             presetSelection = -1f
             presetViews.clear()
             presets.removeAllViews()
-            val choices = if(group==1) stops.drop(5) else stops.take(6)
+            val choices = if(group==1) uiStops.filter { it>=10f } else uiStops.filter { it<=10f }
             for(z in choices) {
                 val v = label(zoomText(z),13)
                 v.contentDescription = "Zoom ${zoomText(z)}x"
@@ -519,27 +571,49 @@ class CameraActivity : Activity() {
         }
         val displayZoom = "${zoomText(zoom)}×"
         presetViews.getValue(selected).apply { if (text.toString()!=displayZoom) text=displayZoom }
-        val lensLabel = when (engine.activeCameraId()) {
-            null -> ""
-            else -> if (lensStatus.startsWith("Main")) " · Main" else " · UW"
-        }
-        readout.text="${engine.fieldEquivalentMm().roundToInt()} mm equiv.$lensLabel"
-        readout.visibility=if(zoom==1f && !showWheel && mode!="Pro")View.GONE else View.VISIBLE
-        dial.zoom=zoom;pro.visibility=if(mode=="Pro" && !showWheel)View.VISIBLE else View.GONE
+        val equivalent=engine.fieldEquivalentMm(zoom)
+        val focal=if(equivalent.isFinite() && equivalent>0f) "${equivalent.roundToInt()} mm equiv." else "— mm equiv."
+        val lensLabel=engine.lensLabel().takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+        if(wheelPanel.visibility==View.VISIBLE) wheelReadout.text="$focal  ·  $displayZoom$lensLabel"
+        readout.text="$focal$lensLabel"
+        val compact=wheelPanel.visibility!=View.VISIBLE
+        readout.visibility=if(compact && (zoom!=1f || mode=="Pro")) View.VISIBLE else View.GONE
+        dial.zoom=zoom
+        pro.visibility=if(mode=="Pro" && compact) View.VISIBLE else View.GONE
         exposureButton.text="  EV  ${"%.1f".format(ev*engine.exposureStep())}  "
         navBox.visibility=if(zoom>=NAVIGATION_ZOOM)View.VISIBLE else View.GONE
         dialKey.active=showWheel
     }
     private fun changeZoom(value:Float, settle:Boolean=true){
-        val next=value.coerceIn(.6f,100f)
-        val closest=stops.minBy{abs(ln(it/next))}
-        if(closest!=lastHaptic && (abs(ln(closest/next))<.035 || (closest-zoom)*(closest-next)<=0)){
-            presets.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);lastHaptic=closest
+        if (!value.isFinite()) return
+        val next=value.coerceIn(engine.minimumZoom(),100f)
+        if(next!=zoom) {
+            zoom=next
+            showLensFeedback=true
+            refreshZoom()
         }
-        zoom=next;engine.setZoom(zoom,settle);refreshZoom()
+        zoomSettled=settle
+        if(!zoomRequestPending) { zoomRequestPending=true;root.postOnAnimation(submitZoom) }
     }
     private val fade=Runnable { stillOverlay.animate().alpha(0f).setDuration(180).withEndAction{stillOverlay.visibility=View.GONE;stillOverlay.setImageDrawable(null)}.start() }
-    private fun toggleWheel(show:Boolean){showWheel=show;dial.visibility=if(show)View.VISIBLE else View.GONE;refreshZoom()}
+    private fun trackWheel(down:Boolean) {
+        touchingZoom=down
+        if (down) toggleWheel(true) else {
+            changeZoom(zoom)
+            if (showWheel) scheduleWheelDismissal()
+        }
+    }
+    private fun scheduleWheelDismissal() {
+        ui.removeCallbacks(dismissWheel)
+        if (!touchingZoom) ui.postDelayed(dismissWheel,2000)
+    }
+    private fun toggleWheel(show:Boolean){
+        showWheel=show
+        ui.removeCallbacks(dismissWheel)
+        reveal.show(show)
+        if (show) scheduleWheelDismissal()
+        refreshZoom()
+    }
     internal fun setComp(value:Int){ev=value;engine.setExposure(value);refreshZoom();tell("EV  ${"%.1f".format(value*engine.exposureStep())}")}
     internal fun tell(value:String){
         if(!::message.isInitialized || isDestroyed)return
@@ -561,6 +635,11 @@ class CameraActivity : Activity() {
             return
         }
         if(s.contains(" · ID ")){
+            val physical=engine.activeCameraId()
+            if (physical!=null && displayedPhysicalId!=null && physical!=displayedPhysicalId && showLensFeedback && running)
+                dialKey.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            displayedPhysicalId=physical
+            showLensFeedback=false
             lensStatus=s;ready=true
             if(stillOverlay.visibility==View.VISIBLE){ui.removeCallbacks(fade);ui.postDelayed(fade,100)}
             if(!engine.hasFlash()){torch=false;torchKey.active=false;engine.setTorch(false)}
@@ -577,20 +656,25 @@ class CameraActivity : Activity() {
     }
     private fun capture(forceBurst:Boolean){
         if(!ready){tell("Waiting for camera");return}
-        shotMode=prefs.getString("enhance","OFF")!!;shotModel=prefs.getString("model","auto")!!
+        val auto=prefs.getBoolean("autoDevelop",false)
+        val shotMode=if (auto) prefs.getString("enhance","OFF") ?: "OFF" else "OFF"
+        val shotModel=if (shotMode=="SIGNATURE") "auto" else prefs.getString("model","auto") ?: "auto"
+        val style=prefs.getString("developStyle","signature") ?: "signature"
+        val strength=prefs.getInt("developStrength",65)
         captureTime=SystemClock.elapsedRealtime()
         val wantBurst=forceBurst || mode=="Burst" || (desktop.paired && shotMode!="OFF" && prefs.getBoolean("fusion",true))
         val raw=prefs.getBoolean("raw",false) && engine.hasRaw() && !wantBurst
         shutter.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         shutter.animate().scaleX(.88f).scaleY(.88f).setDuration(65).withEndAction{shutter.animate().scaleX(1f).scaleY(1f).setDuration(110).start()}.start()
-        engine.capture(if(wantBurst)3 else 1,raw,prefs.getBoolean("captureSidecars",false))
-    }
-    private fun captured(bundle:CaptureBundle){
-        val ms=SystemClock.elapsedRealtime()-captureTime
-        android.util.Log.i("A55Lens","Saved zoom=${bundle.zoom} id=${bundle.cameraId} crop=${bundle.crop} frames=${bundle.originals.size} elapsedMs=$ms")
-        remember(bundle.photo)
-        if(shotMode!="OFF")desktop.enqueue(bundle.originals,bundle.crop,shotMode,shotModel)
-        else tell(if(bundle.originals.size>1)"Burst saved · ${bundle.originals.size} frames" else "Photo saved")
+        val started=captureTime
+        engine.capture(if(wantBurst)3 else 1,raw,prefs.getBoolean("captureSidecars",false)) { bundle ->
+            val ms=SystemClock.elapsedRealtime()-started
+            android.util.Log.i("A55Lens","Saved zoom=${bundle.zoom} id=${bundle.cameraId} crop=${bundle.crop} frames=${bundle.originals.size} elapsedMs=$ms")
+            remember(bundle.photo)
+            if(shotMode!="OFF" && prefs.getBoolean("autoDevelop",false))
+                desktop.enqueue(bundle.originals,bundle.crop,shotMode,shotModel,style,strength,bundle.captureId)
+            else tell(if(bundle.originals.size>1)"Burst saved · ${bundle.originals.size} frames" else "Photo saved")
+        }
     }
     private fun remember(uri:Uri){
         history.remove(uri);history.add(0,uri);while(history.size>60)history.removeAt(history.lastIndex)
@@ -671,7 +755,7 @@ class CameraActivity : Activity() {
         return super.onKeyDown(code,event)
     }
     override fun onResume(){
-        super.onResume();running=true;ui.post(tick)
+        super.onResume();running=true;refreshZoom();ui.post(tick)
         updateVideoSettings()
         thermalListener.onThermalStatusChanged(power.currentThermalStatus)
         power.addThermalStatusListener(mainExecutor,thermalListener)
@@ -690,6 +774,15 @@ class CameraActivity : Activity() {
     }
     override fun onSaveInstanceState(out:Bundle){super.onSaveInstanceState(out);out.putFloat("zoom",zoom);out.putString("mode",mode)}
     override fun onPause(){
+        pinch.reset()
+        touchingZoom=false
+        showWheel=false
+        ui.removeCallbacks(dismissWheel)
+        root.removeCallbacks(submitZoom)
+        zoomRequestPending=false
+        reveal.clear()
+        displayedPhysicalId=null
+        showLensFeedback=false
         scanning = false
         sensorManager.unregisterListener(gravityListener)
         power.removeThermalStatusListener(thermalListener)

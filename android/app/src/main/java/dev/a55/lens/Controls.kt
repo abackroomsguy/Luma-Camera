@@ -75,15 +75,32 @@ internal class FinderOverlay(ctx:Context):View(ctx){
     }
 }
 
-internal class Wheel(ctx:Context, private val changed:(Float)->Unit, private val settle:()->Unit):View(ctx){
+internal class Wheel(ctx:Context, private val changed:(Float)->Unit, private val touch:(Boolean)->Unit):View(ctx){
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     var zoom=1f
         set(v){field=v;invalidate()}
     private var lastX=0f
     private var downX=0f
+    private var moved=false
+    var minimum=.6f
+        set(value){ if (field != value) { field=value; rebuildTicks() } }
     private val d=resources.displayMetrics.density
     private val arcScale=.72
-    private val ticks = FloatArray(181) { .6f*(100f/.6f).pow(it/180f) }
+    private val ticks = FloatArray(181)
+    private val type = Typeface.create("sans-serif-medium",0)
+    private var wheelStops=stops
+    private var labels=stops.map(::zoomText)
+    init { rebuildTicks() }
+    private fun rebuildTicks(){
+        for (i in ticks.indices) ticks[i]=minimum*(100f/minimum).pow(i/180f)
+        wheelStops=floatArrayOf(minimum,*stops.filter { it>minimum+.05f }.toFloatArray())
+        labels=wheelStops.map(::zoomText)
+        invalidate()
+    }
+    fun setStops(values:FloatArray){ wheelStops=values; labels=values.map(::zoomText); invalidate() }
+    fun dragBy(delta: Float) {
+        if (delta != 0f && width > 0) changed((zoom*exp(-delta/(width*.65f*arcScale))).toFloat().coerceIn(minimum,100f))
+    }
     private fun angle(value:Float)=ln(value.toDouble()/zoom)*arcScale
     override fun onDraw(c:Canvas){
         val radius=width*.65f
@@ -97,26 +114,26 @@ internal class Wheel(ctx:Context, private val changed:(Float)->Unit, private val
             p.color=0xff858585.toInt()
             c.drawLine(cx+(sin(a)*r).toFloat(),cy-(cos(a)*r).toFloat(),cx+(sin(a)*(r-5*d)).toFloat(),cy-(cos(a)*(r-5*d)).toFloat(),p)
         }
-        p.textAlign=Paint.Align.CENTER;p.textSize=13*d;p.typeface=Typeface.create("sans-serif-medium",0)
-        for(z in stops){
+        p.textAlign=Paint.Align.CENTER;p.textSize=13*d;p.typeface=type
+        for((index,z) in wheelStops.withIndex()){
             val a=angle(z);if(abs(a)>1.3) continue
             p.color=if(abs(ln(z/zoom))<.035f) GOLD else Color.WHITE
             c.save();c.rotate(Math.toDegrees(a).toFloat(),cx,cy);c.drawLine(cx,cy-radius,cx,cy-radius+11*d,p)
-            c.drawText(zoomText(z),cx,cy-radius+30*d,p);c.restore()
+            c.drawText(labels[index],cx,cy-radius+30*d,p);c.restore()
         }
         p.color=GOLD;p.strokeWidth=2*d;c.drawLine(cx,4*d,cx,20*d,p)
     }
     override fun onTouchEvent(e:MotionEvent):Boolean{
         when(e.actionMasked){
-            MotionEvent.ACTION_DOWN->{lastX=e.x;downX=e.x;parent.requestDisallowInterceptTouchEvent(true)}
-            MotionEvent.ACTION_MOVE->{val delta=e.x-lastX;lastX=e.x;changed((zoom*exp(-delta/(width*.65f*arcScale))).toFloat().coerceIn(.6f,100f))}
-            MotionEvent.ACTION_UP->{if(abs(e.x-downX)<5*d){
+            MotionEvent.ACTION_DOWN->{lastX=e.x;downX=e.x;moved=false;touch(true);parent.requestDisallowInterceptTouchEvent(true)}
+            MotionEvent.ACTION_MOVE->{val delta=e.x-lastX;lastX=e.x;if (abs(e.x-downX)>=5*d) moved=true;dragBy(delta)}
+            MotionEvent.ACTION_UP->{if(!moved && abs(e.x-downX)<5*d){
                 val a=atan2((e.x-width/2f).toDouble(),(width*.65f+20*d-e.y).toDouble())
-                val target=(zoom*exp(a/arcScale)).toFloat().coerceIn(.6f,100f)
-                changed(stops.minBy{abs(ln(it/target))})
+                val target=(zoom*exp(a/arcScale)).toFloat().coerceIn(minimum,100f)
+                changed(wheelStops.minBy{abs(ln(it/target))})
                 performClick()
-            };settle()}
-            MotionEvent.ACTION_CANCEL->settle()
+            };touch(false)}
+            MotionEvent.ACTION_CANCEL->touch(false)
         }
         return true
     }

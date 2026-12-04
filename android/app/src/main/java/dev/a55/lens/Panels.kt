@@ -171,16 +171,39 @@ internal class Panels(private val a:CameraActivity) {
     }
 
     fun enhancement(){page("Enhancement"){body->
-        val options=listOf("OFF" to "Digital crop and interpolation on the phone.","NATURAL" to "Align and fuse captured frames for conservative restoration.","EXTREME" to "AI restoration can synthesize plausible details, especially at high zoom.")
+        row(body,"Automatically send new photos to desktop",onOff(prefs.getBoolean("autoDevelop",false))){
+            toggle("autoDevelop",false);enhancement()
+        }
+        paragraph(body,"When enabled, new captures are queued for your paired desktop using the selected development mode.")
+        val options=listOf("SIGNATURE" to "Luma Signature develops color, light and texture using a photographic style.","OFF" to "Digital crop and interpolation on the phone.","NATURAL" to "Align and fuse captured frames for conservative restoration.","EXTREME" to "AI restoration can synthesize plausible details, especially at high zoom.")
         for((name,description) in options){
-            row(body,name,if(prefs.getString("enhance","OFF")==name)"●" else ""){
+            row(body,if(name=="SIGNATURE") "Luma Signature" else name,if(prefs.getString("enhance","OFF")==name)"●" else ""){
                 val edit=prefs.edit().putString("enhance",name)
                 if (name=="NATURAL" && prefs.getString("model","auto")=="realesrgan") edit.putString("model","auto")
-                edit.apply();a.updateControls();a.dismissPanel()
+                edit.apply();a.updateControls();if(name=="SIGNATURE")enhancement() else a.dismissPanel()
                 a.tell(if(name=="OFF")"Enhancement off" else if(a.desktop.paired)"$name enhancement" else "$name · pair a desktop in Settings")
             };paragraph(body,description)
         }
-        row(body,"Restoration model",prefs.getString("model","auto")!!){
+        if (prefs.getString("enhance","OFF")=="SIGNATURE") {
+            val styles=listOf("Authentic","Signature","Vivid","Cinematic","Portrait","Night","Aviation","Film")
+            val index=styles.indexOfFirst { it.equals(prefs.getString("developStyle","signature"),true) }.coerceAtLeast(0)
+            row(body,"Photographic style",styles[index]){
+                choice("Photographic style",styles,index,::enhancement){ i ->
+                    prefs.edit().putString("developStyle",styles[i].lowercase(java.util.Locale.ROOT)).apply();enhancement()
+                }
+            }
+            val value=prefs.getInt("developStrength",65)
+            val level=row(body,"Development strength","$value%")
+            body.addView(SeekBar(a).apply {
+                max=100;progress=value;contentDescription="Development strength"
+                progressTintList=android.content.res.ColorStateList.valueOf(GOLD)
+                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean){ level.text="$n%" }
+                    override fun onStartTrackingTouch(bar:SeekBar){}
+                    override fun onStopTrackingTouch(bar:SeekBar){prefs.edit().putInt("developStrength",bar.progress).apply()}
+                })
+            },-1,d(42))
+        } else row(body,"Restoration model",prefs.getString("model","auto")!!){
             val models=if (prefs.getString("enhance","OFF")=="NATURAL") listOf("auto","swinir") else listOf("auto","swinir","realesrgan")
             choice("Restoration model",models,models.indexOf(prefs.getString("model","auto")),::enhancement){i->prefs.edit().putString("model",models[i]).apply();enhancement()}
         }
@@ -313,7 +336,8 @@ internal class Panels(private val a:CameraActivity) {
             }
             a.runOnUiThread {
                 if(!a.isDestroyed) result.onSuccess { (frames,crop) ->
-                    a.desktop.enqueue(frames,crop,mode,model);a.dismissPanel();a.tell("Queued ${frames.size} original frame(s)")
+                    a.desktop.enqueue(frames,crop,mode,if(mode=="SIGNATURE") "auto" else model,
+                        prefs.getString("developStyle","signature") ?: "signature",prefs.getInt("developStrength",65),capture.removePrefix("Lens-"));a.dismissPanel();a.tell("Queued ${frames.size} original frame(s)")
                 }.onFailure { Toast.makeText(a,it.message ?: "Cannot read capture",Toast.LENGTH_SHORT).show() }
             }
         }.start()

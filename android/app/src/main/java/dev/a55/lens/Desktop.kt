@@ -239,15 +239,19 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
         main.post { if (!closed) callback(message) }
     }
     private fun persist() { check(prefs.edit().putString("queue", jobs.toString()).commit()) { "Unable to save queue" } }
-    fun enqueue(frames:List<Uri>, crop:Float, mode:String, model:String) {
+    fun enqueue(frames:List<Uri>, crop:Float, mode:String, model:String,
+                style:String="signature", strength:Int=65, captureId:String="") {
         val p = remote ?: run { report("Saved locally · pair a desktop for enhancement"); return }
+        control.execute {
         synchronized(lock) {
             val id = UUID.randomUUID().toString()
             jobs.put(JSONObject().put("request",id).put("frames",JSONArray(frames.map { it.toString() }))
-                .put("pin",p.pin).put("crop",crop.toDouble()).put("mode",mode).put("model",model))
+                .put("pin",p.pin).put("crop",crop.toDouble()).put("mode",mode).put("model",model)
+                .put("style",style).put("strength",strength.coerceIn(0,100)).put("capture",captureId))
             persist()
         }
         report("Queued for desktop")
+        }
     }
     fun cancel() {
         synchronized(lock) {
@@ -278,6 +282,9 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
                 val sizes = uris.map(::length)
                 val spec = JSONObject().put("request_id",id).put("mode",job.getString("mode"))
                     .put("model",job.getString("model")).put("crop",job.getDouble("crop")).put("sizes",JSONArray(sizes))
+                if (job.getString("mode")=="SIGNATURE") {
+                    spec.put("style",job.optString("style","signature")).put("strength",job.optInt("strength",65))
+                }
                 val body = spec.toString().toRequestBody("application/json".toMediaType())
                 val result = p.http.newCall(p.request("/transfers").post(body).build()).execute().use { JSONObject(it.checked().body!!.string()) }
                 synchronized(lock) {
@@ -294,7 +301,7 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
                 "uploading" -> uploadFrames(p,job,serverId)
                 "done" -> {
                     if (closed || synchronized(lock) { jobs.optJSONObject(0)?.optBoolean("cancel") == true }) return
-                    val uri = download(p,serverId,id,job.getString("mode"))
+                    val uri = download(p,serverId,id,job.getString("mode"),job.optString("capture"))
                     remove(id); report("Enhanced image saved")
                     main.post { if (!closed) saved(uri) }
                 }
@@ -374,9 +381,11 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
         report("Frames received · waiting for GPU")
     }
 
-    private fun download(p:Peer, serverId:String, id:String, mode:String): Uri {
+    private fun download(p:Peer, serverId:String, id:String, mode:String, capture:String): Uri {
         val resolver = ctx.contentResolver
-        val name = "Lens_${mode}_${id.take(12)}.jpg"
+        val name = if (capture.matches(Regex("[0-9]+-[a-zA-Z0-9]+")))
+            "Lens-$capture-${mode.lowercase(java.util.Locale.ROOT)}-${id.take(12)}.jpg"
+        else "Lens_${mode}_${id.take(12)}.jpg"
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         // Resume cleanly if the process died between publishing and dequeuing.
         val directory = "Pictures/A55 Lens/Enhanced/"

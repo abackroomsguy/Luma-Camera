@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.a55.lens" android:versionCode="6" android:versionName="1.5">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.a55.lens" android:versionCode="7" android:versionName="1.6">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="true"/>
     <uses-permission android:name="android.permission.CAMERA"/>
@@ -10,7 +10,7 @@
         <package android:name="studio.luma.gallery"/>
         <intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="video/mp4"/></intent>
     </queries>
-    <application android:label="A55 Lens" android:icon="@drawable/lens" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
+    <application android:label="Luma Camera" android:icon="@drawable/lens" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
         <activity android:name=".CameraActivity" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
