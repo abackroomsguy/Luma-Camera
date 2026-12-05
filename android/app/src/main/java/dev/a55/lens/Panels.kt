@@ -10,9 +10,14 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.*
+import luma.m43.M43Adjustments
+import luma.m43.M43ProfileRegistry
+import luma.m43.M43Style
 import kotlin.math.*
 
 internal class Panels(private val a:CameraActivity) {
+    var historyChanged:((List<Uri>,Uri,Uri?)->Unit)?=null
+        private set
     private val sub=0xffaaaaad.toInt()
     private val bg=0xff111113.toInt()
     private val prefs get()=a.prefs
@@ -53,6 +58,7 @@ internal class Panels(private val a:CameraActivity) {
     }
     fun settings(){page("Camera settings"){body->
         section(body,"Capture")
+        row(body,"M43 Photo Style",if(a.m43Enabled) a.m43Style.label else "Off"){m43Settings()}
         row(body,"Computational photography",a.recipe().mode.title){photoSettings()}
         row(body,"Enhancement",prefs.getString("enhance","OFF")!!){enhancement()}
         row(body,"Multi-frame enhancement",onOff(prefs.getBoolean("fusion",true))){toggle("fusion",true);settings()}
@@ -80,6 +86,74 @@ internal class Panels(private val a:CameraActivity) {
         row(body,"Camera diagnostics","›"){diagnostics()}
     }}
     private fun onOff(value:Boolean)=if(value)"On" else "Off"
+
+    private fun m43Settings() {
+        page("M43 Photo Style",::settings){body->
+            row(body,"M43 rendering",onOff(a.m43Enabled)){a.setM43Enabled(!a.m43Enabled);m43Settings()}
+            paragraph(body,"G7-inspired profiles for the viewfinder and full-resolution stills. The camera's JPEG/YUV output is adapted in display-referred space; this is not a Panasonic RAW conversion.")
+            section(body,"Still styles")
+            for(style in M43Style.entries.filter { it.stillAvailableOnG7 }) {
+                row(body,style.label,if(a.m43Style==style)"●" else "") {
+                    a.setM43Style(style);m43Settings()
+                }
+            }
+            section(body,"Video-only on G7")
+            for(style in M43Style.entries.filter { it.videoOnlyOnG7 }) {
+                row(body,style.label,if(a.m43Style==style)"●" else "Video") {
+                    a.setM43Style(style);m43Settings()
+                }
+            }
+            section(body,"Strength")
+            val level=row(body,"Profile strength","${(a.m43Strength*100).roundToInt()}%")
+            body.addView(SeekBar(a).apply {
+                max=100;progress=(a.m43Strength*100).roundToInt();contentDescription="M43 profile strength"
+                progressTintList=android.content.res.ColorStateList.valueOf(GOLD)
+                thumbTintList=android.content.res.ColorStateList.valueOf(GOLD)
+                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(bar:SeekBar){}
+                    override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean){
+                        level.text="$n%"
+                        if(user)a.setM43Strength(n/100f)
+                    }
+                    override fun onStopTrackingTouch(bar:SeekBar){a.setM43Strength(bar.progress/100f)}
+                })
+            },-1,d(42))
+            row(body,"Adjustments","›"){m43Adjustments(::m43Settings)}
+            row(body,"Reset adjustments"){a.resetM43Adjustments();m43Settings()}
+            paragraph(body,"Profile ${M43ProfileRegistry.VERSION}. ${M43ProfileRegistry.APPROXIMATION_PROVENANCE}. Originals are always retained; M43 renders are saved separately and tagged to prevent double development.")
+        }
+    }
+
+    private fun m43Adjustments(back:()->Unit) {
+        page("M43 adjustments",back){body->
+            val start=a.m43Adjustments
+            fun update(value:M43Adjustments){a.setM43Adjustments(value)}
+            adjustmentRow(body,"Contrast",start.contrast){update(a.m43Adjustments.copy(contrast=it))}
+            adjustmentRow(body,"Saturation",start.saturation){update(a.m43Adjustments.copy(saturation=it))}
+            adjustmentRow(body,"Sharpness",start.sharpness){update(a.m43Adjustments.copy(sharpness=it))}
+            adjustmentRow(body,"Noise reduction",start.noiseReduction){update(a.m43Adjustments.copy(noiseReduction=it))}
+            adjustmentRow(body,"Highlights",start.highlights){update(a.m43Adjustments.copy(highlights=it))}
+            adjustmentRow(body,"Shadows",start.shadows){update(a.m43Adjustments.copy(shadows=it))}
+            adjustmentRow(body,"Temperature",start.temperature){update(a.m43Adjustments.copy(temperature=it))}
+            adjustmentRow(body,"Tint",start.tint){update(a.m43Adjustments.copy(tint=it))}
+            paragraph(body,"Negative values lower the control, positive values raise it. Strength and adjustments are non-destructive recipe metadata.")
+        }
+    }
+
+    private fun adjustmentRow(body:LinearLayout,title:String,value:Float,changed:(Float)->Unit) {
+        val detail=row(body,title,"${(value*100).roundToInt()}")
+        body.addView(SeekBar(a).apply {
+            max=200;progress=((value+1f)*100).roundToInt();contentDescription="M43 $title"
+            progressTintList=android.content.res.ColorStateList.valueOf(GOLD)
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar:SeekBar){}
+                override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean){
+                    detail.text="${n-100}"
+                }
+                override fun onStopTrackingTouch(bar:SeekBar){changed((bar.progress-100)/100f)}
+            })
+        },-1,d(42))
+    }
     private fun toggle(key:String,default:Boolean){prefs.edit().putBoolean(key,!prefs.getBoolean(key,default)).apply()}
     private fun choice(title:String,names:List<String>,selected:Int,back:(()->Unit)?,action:(Int)->Unit){
         page(title,back){body->names.forEachIndexed{i,name->row(body,name,if(i==selected)"●" else "",{action(i)})}}
@@ -373,6 +447,7 @@ internal class Panels(private val a:CameraActivity) {
         if(mode=="OFF"){enhancement();return}
         val capture = Regex("""^(Lens-[0-9]+-[a-zA-Z0-9]+)-""").find(filename)?.groupValues?.get(1) ?: return
         val model = prefs.getString("model","auto") ?: "auto"
+        val source=prefs.getString("compare:$uri",null)?.let(Uri::parse) ?: uri
         Thread {
             val result = runCatching {
                 val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -383,13 +458,13 @@ internal class Panels(private val a:CameraActivity) {
                     while(cursor.moveToNext()) originals.add(android.content.ContentUris.withAppendedId(collection,cursor.getLong(0)))
                 }
                 check(originals.isNotEmpty()) { "Original frames unavailable" }
-                val crop = if(filename.endsWith("-digital.jpg")) {
-                    resolver.openInputStream(uri)!!.use { input ->
+                val crop = if(source!=uri || filename.endsWith("-digital.jpg") || filename.endsWith("-developed.jpg")) {
+                    resolver.openInputStream(source)!!.use { input ->
                         val exif=androidx.exifinterface.media.ExifInterface(input)
                         val ratio=exif.getAttributeDouble(androidx.exifinterface.media.ExifInterface.TAG_DIGITAL_ZOOM_RATIO,0.0)
                         if(ratio>=1.0)ratio.toFloat() else
                             Regex("""digital crop ([0-9.]+)x""").find(exif.getAttribute("ImageDescription").orEmpty())
-                                ?.groupValues?.get(1)?.toFloat() ?: error("Capture has no recorded zoom ratio")
+                                ?.groupValues?.get(1)?.toFloat() ?: if(source in originals) 1f else error("Capture has no recorded zoom ratio")
                     }
                 } else 1f
                 originals to crop
@@ -397,13 +472,14 @@ internal class Panels(private val a:CameraActivity) {
             a.runOnUiThread {
                 if(!a.isDestroyed) result.onSuccess { (frames,crop) ->
                     a.desktop.enqueue(frames,crop,mode,if(mode=="SIGNATURE") "auto" else model,
-                        prefs.getString("developStyle","signature") ?: "signature",prefs.getInt("developStrength",65),capture.removePrefix("Lens-"));a.dismissPanel();a.tell("Queued ${frames.size} original frame(s)")
+                        prefs.getString("developStyle","signature") ?: "signature",prefs.getInt("developStrength",65),capture.removePrefix("Lens-"),source);a.dismissPanel();a.tell("Queued ${frames.size} original frame(s)")
                 }.onFailure { Toast.makeText(a,it.message ?: "Cannot read capture",Toast.LENGTH_SHORT).show() }
             }
         }.start()
     }
 
-    fun gallery(history:List<Uri>){
+    fun gallery(initialHistory:List<Uri>){
+        var history=initialHistory
         if(history.isEmpty()){a.tell("Take a photo to open the gallery");return}
         val frame=FrameLayout(a).apply{setBackgroundColor(Color.BLACK);isClickable=true}
         val image=ImageView(a).apply {scaleType=ImageView.ScaleType.FIT_CENTER};frame.addView(image)
@@ -413,6 +489,10 @@ internal class Panels(private val a:CameraActivity) {
         val name=a.label("",14).apply{setShadowLayer(3f,1f,1f,Color.BLACK)}
         frame.addView(name,FrameLayout.LayoutParams(-1,d(48),Gravity.BOTTOM))
         var ix=0
+        val decoder=java.util.concurrent.Executors.newSingleThreadExecutor()
+        var pending:java.util.concurrent.Future<*>?=null
+        var signal:android.os.CancellationSignal?=null
+        var generation=0L
         var derivativeThumb:android.graphics.Bitmap?=null
         var sourceThumb:android.graphics.Bitmap?=null
         val compare=a.label("Hold for original",13).apply {
@@ -463,16 +543,23 @@ internal class Panels(private val a:CameraActivity) {
             play.visibility=View.GONE
             compare.visibility=View.GONE
             compare.text="Hold for original"
-            val requested=ix;val uri=history[ix]
+            generation++
+            val requested=generation;val uri=history[ix]
             val original=prefs.getString("compare:$uri",null)?.let { Uri.parse(it) }
             name.text="${ix+1} / ${history.size}"
-            Thread{
+            signal?.cancel()
+            pending?.cancel(false)
+            val request=android.os.CancellationSignal()
+            signal=request
+            pending=decoder.submit {
                 val mime = runCatching { a.contentResolver.getType(uri) }.getOrNull() ?: "image/jpeg"
-                val bmp=runCatching{a.contentResolver.loadThumbnail(uri,Size(1440,1440),null)}.getOrNull()
-                val source=original?.let { runCatching { a.contentResolver.loadThumbnail(it,Size(1440,1440),null) }.getOrNull() }
+                val bmp=runCatching{a.contentResolver.loadThumbnail(uri,Size(1440,1440),request)}.getOrNull()
+                if(request.isCanceled)return@submit
+                val source=original?.let { runCatching { a.contentResolver.loadThumbnail(it,Size(1440,1440),request) }.getOrNull() }
+                if(request.isCanceled)return@submit
                 val filename=runCatching{a.contentResolver.query(uri,arrayOf("_display_name"),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else ""}}.getOrNull().orEmpty()
                 a.runOnUiThread{
-                    if(a.modal===frame && requested==ix){image.alpha=.3f;image.setImageBitmap(bmp);image.animate().alpha(1f).setDuration(160).start()
+                    if(a.modal===frame && requested==generation){image.alpha=.3f;image.setImageBitmap(bmp);image.animate().alpha(1f).setDuration(160).start()
                         derivativeThumb=bmp;sourceThumb=source
                         compare.visibility=if(bmp!=null && source!=null) View.VISIBLE else View.GONE
                         currentFile=filename
@@ -485,10 +572,25 @@ internal class Panels(private val a:CameraActivity) {
                         val kind=when{video->"Video";filename.endsWith("-developed.jpg")->"Developed";filename.contains("EXTREME")->"Extreme · AI restored";filename.contains("NATURAL")->"Natural · enhanced";else->"Capture"}
                         name.text=if(bmp==null)"Image unavailable" else "$kind     ${ix+1} / ${history.size}"}
                 }
-            }.start()
+            }
         }
         var x=0f
         image.setOnTouchListener{_,e->when(e.action){MotionEvent.ACTION_DOWN->x=e.x;MotionEvent.ACTION_UP->if(abs(e.x-x)>d(35))load(ix+if(e.x<x)1 else -1)};true}
-        a.present(frame);load(0)
+        a.present(frame)
+        historyChanged={ entries,added,reference ->
+            val viewing=history[ix]
+            val follow=if(viewing==reference || (ix==0 && entries.first()==added)) added else viewing
+            history=entries
+            load(history.indexOf(follow).coerceAtLeast(0))
+        }
+        frame.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view:View) {}
+            override fun onViewDetachedFromWindow(view:View) {
+                historyChanged=null
+                signal?.cancel()
+                decoder.shutdownNow()
+            }
+        })
+        load(0)
     }
 }

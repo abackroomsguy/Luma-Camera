@@ -99,7 +99,7 @@ private fun Response.checked(): Response {
     return this
 }
 
-class Desktop(private val ctx: Context, private val status: (String) -> Unit, private val saved: (Uri) -> Unit) {
+class Desktop(private val ctx: Context, private val status: (String) -> Unit, private val saved: (Uri,Uri?) -> Unit) {
     private val prefs = ctx.getSharedPreferences("desktop", Context.MODE_PRIVATE)
     private val secret = DeviceSecret()
     private val main = Handler(Looper.getMainLooper())
@@ -240,14 +240,15 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
     }
     private fun persist() { check(prefs.edit().putString("queue", jobs.toString()).commit()) { "Unable to save queue" } }
     fun enqueue(frames:List<Uri>, crop:Float, mode:String, model:String,
-                style:String="signature", strength:Int=65, captureId:String="") {
+                style:String="signature", strength:Int=65, captureId:String="", compareTo:Uri?=null) {
         val p = remote ?: run { report("Saved locally · pair a desktop for enhancement"); return }
         control.execute {
         synchronized(lock) {
             val id = UUID.randomUUID().toString()
             jobs.put(JSONObject().put("request",id).put("frames",JSONArray(frames.map { it.toString() }))
                 .put("pin",p.pin).put("crop",crop.toDouble()).put("mode",mode).put("model",model)
-                .put("style",style).put("strength",strength.coerceIn(0,100)).put("capture",captureId))
+                .put("style",style).put("strength",strength.coerceIn(0,100)).put("capture",captureId)
+                .put("compare",compareTo?.toString()))
             persist()
         }
         report("Queued for desktop")
@@ -303,7 +304,8 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
                     if (closed || synchronized(lock) { jobs.optJSONObject(0)?.optBoolean("cancel") == true }) return
                     val uri = download(p,serverId,id,job.getString("mode"),job.optString("capture"))
                     remove(id); report("Enhanced image saved")
-                    main.post { if (!closed) saved(uri) }
+                    val compare=job.optString("compare").takeIf { it.isNotBlank() }?.let(Uri::parse)
+                    main.post { if (!closed) saved(uri,compare) }
                 }
                 "failed","cancelled" -> { remove(id); report("Desktop ${state.optString("status")} · ${state.optString("detail")}") }
                 else -> report("${state.optString("progress")}% · ${state.optString("detail")}")

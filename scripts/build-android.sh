@@ -39,13 +39,17 @@ fetch r8.jar https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.11.1
 cd "$work"
 mkdir -p assets/licenses
 cp -R "$src/assets/." assets/
+if [[ -d "$root/shared/m43/assets" ]]; then
+    mkdir -p assets/m43
+    cp -R "$root/shared/m43/assets/." assets/m43/
+fi
 cp "$cache/kotlinc/license/"{LICENSE,NOTICE,COPYRIGHT}.txt assets/licenses/
 cp "$cache/kotlinc/license/third_party/"{gwt_license,threetenbp_license,guava_license,boost_LICENSE}.txt assets/licenses/
 unzip -p "$cache/exif.aar" META-INF/androidx/exifinterface/exifinterface/LICENSE.txt > assets/licenses/androidx-exif.txt
 unzip -q "$cache/net/okhttp-4.12.0.jar" okhttp3/internal/publicsuffix/{NOTICE,publicsuffixes.gz}
 "$bt/aapt2" compile --dir "$src/res" -o resources.zip
 "$bt/aapt2" link -I "$sdk" --manifest "$src/AndroidManifest.xml" -A assets resources.zip -o base.apk
-"$cache/kotlinc/bin/kotlinc" "$src/java" -jvm-target 1.8 -cp "$sdk:$dep" -d camera.jar
+"$cache/kotlinc/bin/kotlinc" "$src/java" "$root/shared/m43/src" -jvm-target 1.8 -cp "$sdk:$dep" -d camera.jar
 java -cp "$cache/r8.jar" com.android.tools.r8.D8 --min-api 31 --lib "$sdk" --output dex.zip camera.jar "$cache/kotlinc/lib/kotlin-stdlib.jar" "$cache/net/"*.jar
 unzip -o dex.zip 'classes*.dex'
 zip -q -0 base.apk classes*.dex okhttp3/internal/publicsuffix/*

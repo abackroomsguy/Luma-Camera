@@ -36,7 +36,7 @@ internal class PhotoDevelopment(private val context:Context, outputDirectory:Fil
         if (closed || (bundle.rawMosaic==null && bundle.computationalFrames.isEmpty()) || !reserved.compareAndSet(false,true)) return false
         cancellation.set(false)
         worker.execute {
-            val result=runCatching { bundle.rawMosaic?.let { developRaw(bundle,it) } ?: developYuv(bundle,recipe) }
+            val result=runCatching { bundle.rawMosaic?.let { developRaw(bundle,it,recipe) } ?: developYuv(bundle,recipe) }
             main.post {
                 reserved.set(false)
                 if(!closed) result.fold({ (uri,details)->finished(uri,details) },{
@@ -48,9 +48,9 @@ internal class PhotoDevelopment(private val context:Context, outputDirectory:Fil
         return true
     }
 
-    private fun developRaw(bundle:CaptureBundle,mosaic:RawMosaic):Pair<Uri,String> {
+    private fun developRaw(bundle:CaptureBundle,mosaic:RawMosaic,recipe:PhotoRecipe):Pair<Uri,String> {
         val started=SystemClock.elapsedRealtime()
-        val frame=CameraRawDevelopment.develop(mosaic,bundle.crop,cancellation::get)
+        val frame=CameraRawDevelopment.develop(mosaic,bundle.crop,recipe.profile,recipe.strength,cancellation::get)
         checkCancelled()
         val bitmap=Bitmap.createBitmap(frame.argb,frame.width,frame.height,Bitmap.Config.ARGB_8888)
         return try {

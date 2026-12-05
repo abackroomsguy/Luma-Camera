@@ -16,6 +16,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.MotionEvent;
 import android.widget.TextView;
 import java.io.InputStream;
 import java.security.MessageDigest;
@@ -55,7 +56,23 @@ public class PhotoTest extends Instrumentation {
         Intent intent=getTargetContext().getPackageManager().getLaunchIntentForPackage("dev.luma.comptest");
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
         activity=startActivitySync(intent);
-        SystemClock.sleep(1800);
+    }
+    private Object field(String name) throws Exception {
+        java.lang.reflect.Field f=activity.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(activity);
+    }
+    private void waitForLens(String expected) throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+12000;
+        do {
+            if(ui(()->Boolean.TRUE.equals(field("ready")) && field("lensStatus").toString().endsWith("ID "+expected)))return;
+            SystemClock.sleep(60);
+        } while(SystemClock.elapsedRealtime()<deadline);
+        throw new AssertionError("Camera did not report lens "+expected+" ready: "+state());
+    }
+    private String state() throws Exception {
+        return ui(()->field("lensStatus")+" / "+((TextView)field("message")).getText()+" / "+
+            activity.getClass().getMethod("getLastDevelopment$main").invoke(activity));
     }
     private Uri latest(){
         String rows=prefs.getString("history","");
@@ -78,12 +95,35 @@ public class PhotoTest extends Instrumentation {
         must(info.outWidth>0 && info.outHeight>0,"Invalid image "+uri);
         return info.outWidth+"x"+info.outHeight;
     }
+    private void compareSource() throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+8000;
+        do {
+            if(ui(()->{
+                View v=find(activity.getWindow().getDecorView(),"Hold for original");
+                if(v==null || !v.isShown()) return false;
+                long now=SystemClock.uptimeMillis();
+                MotionEvent down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,5,5,0);
+                MotionEvent up=MotionEvent.obtain(now,now+1,MotionEvent.ACTION_UP,5,5,0);
+                try {
+                    v.dispatchTouchEvent(down);
+                    must("Original".contentEquals(((TextView)v).getText()),"Original did not appear during hold");
+                    v.dispatchTouchEvent(up);
+                    must("Hold for original".contentEquals(((TextView)v).getText()),"Release did not restore development");
+                } finally { down.recycle();up.recycle(); }
+                return true;
+            }))return;
+            SystemClock.sleep(80);
+        } while(SystemClock.elapsedRealtime()<deadline);
+        throw new AssertionError("Missing original comparison");
+    }
     private void shot(String mode,boolean night,String profile,String zoom) throws Exception {
         launch(mode,night,profile);
-        if(!zoom.equals("1")){click("Zoom "+zoom+"x");SystemClock.sleep(1750);}
+        waitForLens("2");
+        if(!zoom.equals("1")){click("Zoom "+zoom+"x");waitForLens("0");}
         Uri previous=latest(),first=null,output=null;
         long start=SystemClock.elapsedRealtime(),atFirst=0;
         byte[] before=null;
+        boolean galleryOpen=false;
         click("Shutter");
         while(SystemClock.elapsedRealtime()-start<55000){
             Uri last=latest();
@@ -92,21 +132,25 @@ public class PhotoTest extends Instrumentation {
                 if(first==null){
                     first=linked==null?last:Uri.parse(linked);
                     before=digest(first);atFirst=SystemClock.elapsedRealtime()-start;
+                    if(mode.equals("SMART")){
+                        click("Recent photos");
+                        galleryOpen=true;
+                    }
                 }
                 if(linked!=null || (mode.equals("INSTANT") && isDisplayedCrop(last))){output=last;break;}
             }
             largestPss=Math.max(largestPss,Debug.getPss());
             SystemClock.sleep(140);
         }
-        must(output!=null,"Missing "+mode+" output at "+zoom+"x");
+        if(output==null) throw new AssertionError("Missing "+mode+" output at "+zoom+
+            "x, first original observed="+(first!=null)+", current state="+state());
         long total=SystemClock.elapsedRealtime()-start;
         String report=(String)ui(()->activity.getClass().getMethod("getLastDevelopment$main").invoke(activity));
         must(java.util.Arrays.equals(before,digest(first)),"Saved source was overwritten");
         if(!mode.equals("INSTANT")){
             must(!output.equals(first),"Expected separate derivative");
-            click("Recent photos");SystemClock.sleep(850);
-            must(ui(()->{View compare=find(activity.getWindow().getDecorView(),"Hold for original");
-                return compare!=null && compare.isShown();}),"Missing original comparison");
+            if(!galleryOpen) click("Recent photos");
+            compareSource();
         }
         log.append(String.format(Locale.US,"%s %s night=%s zoom=%s original=%s result=%s observedOriginalMs=%d observedResultMs=%d peakSampledPssKiB=%d thermal=%d\n",
             mode,profile,night,zoom,dimensions(first),dimensions(output),atFirst,total,largestPss,

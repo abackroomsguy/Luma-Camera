@@ -44,7 +44,7 @@ class Develop: Activity() {
         }
         digest=hash()
         start=SystemClock.elapsedRealtime()
-        desktop=Desktop(this,{ Log.i("LumaDevTest",it) },{ uri ->
+        desktop=Desktop(this,{ Log.i("LumaDevTest",it) },{ uri,compare ->
             try {
                 val size=BitmapFactory.Options().apply {inJustDecodeBounds=true}
                 contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,size) }
@@ -53,6 +53,7 @@ class Develop: Activity() {
                 }
                 check(size.outWidth==960 && size.outHeight==720 && name.startsWith("Lens-$key-${mode.lowercase(java.util.Locale.ROOT)}-"))
                 check(hash().contentEquals(digest))
+                check(compare==Uri.fromFile(source))
                 Log.i("LumaDevTest","PASS paired TLS, durable transfer, $mode, download, original hash, linked MediaStore derivative 960x720 elapsedMs=${SystemClock.elapsedRealtime()-start}")
             } catch (e:Exception) { Log.e("LumaDevTest","FAIL validation",e) }
             finally {
@@ -63,7 +64,7 @@ class Develop: Activity() {
         })
         desktop.pair(host,pin,code) { result ->
             if (result!="Desktop paired") { Log.e("LumaDevTest","FAIL pairing $result"); finish() }
-            else desktop.enqueue(listOf(Uri.fromFile(source)),1f,mode,"auto",if(raw) "natural" else "aviation",65,key)
+            else desktop.enqueue(listOf(Uri.fromFile(source)),1f,mode,"auto",if(raw) "natural" else "aviation",65,key,Uri.fromFile(source))
         }
     }
 

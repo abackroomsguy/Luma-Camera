@@ -11,6 +11,10 @@ import android.os.*
 import android.util.Size
 import android.view.*
 import android.widget.*
+import luma.m43.M43Adjustments
+import luma.m43.M43InputSpace
+import luma.m43.M43Recipe
+import luma.m43.M43Style
 import kotlin.math.*
 
 class CameraActivity : Activity() {
@@ -131,9 +135,20 @@ class CameraActivity : Activity() {
     private var running = false
     private var ready = false
     private val development by lazy { PhotoDevelopment(applicationContext) }
+    private val m43Development by lazy { M43Development(applicationContext) }
+    internal var m43Enabled = false
+        private set
+    internal var m43Style = M43Style.STANDARD
+        private set
+    internal var m43Strength = 1f
+        private set
+    internal var m43Adjustments = M43Adjustments()
+        private set
     private var computationPending=false
     private var cancelRequested=false
-    internal val computationActive get()=computationPending || development.busy
+    private var developmentEpoch=0L
+    internal val m43Busy get()=m43Development.busy
+    internal val computationActive get()=computationPending || development.busy || m43Development.busy
     internal var lastDevelopment="No computational photograph yet"
         private set
     private var gyroMotion=-1f
@@ -157,6 +172,59 @@ class CameraActivity : Activity() {
             prefs.getBoolean("photoNight",false),processing in listOf(PhotoMode.MAXIMUM,PhotoMode.DESKTOP_ULTRA) && prefs.getBoolean("photoReconstruct",false))
     }
 
+    internal fun m43Recipe(): M43Recipe = M43Recipe(
+        style = m43Style,
+        adjustments = m43Adjustments,
+        strength = m43Strength,
+        input = M43InputSpace.SRGB_ISP,
+    )
+
+    private fun loadM43Settings() {
+        m43Enabled = prefs.getBoolean("m43Enabled", false)
+        m43Style = M43Style.fromKey(prefs.getString("m43Style", null)) ?: M43Style.STANDARD
+        m43Strength = prefs.getInt("m43Strength", 100).coerceIn(0, 100) / 100f
+        m43Adjustments = M43Adjustments.decode(prefs.getString("m43Adjustments", ""))
+    }
+
+    private fun saveM43Settings() {
+        prefs.edit()
+            .putBoolean("m43Enabled", m43Enabled)
+            .putString("m43Style", m43Style.key)
+            .putInt("m43Strength", (m43Strength * 100).roundToInt())
+            .putString("m43Adjustments", m43Adjustments.encode())
+            .apply()
+    }
+
+    internal fun setM43Enabled(value: Boolean) {
+        m43Enabled = value
+        saveM43Settings()
+        applyM43()
+    }
+
+    internal fun setM43Style(value: M43Style) {
+        m43Style = value
+        saveM43Settings()
+        applyM43()
+    }
+
+    internal fun setM43Strength(value: Float) {
+        m43Strength = value.coerceIn(0f, 1f)
+        saveM43Settings()
+        if (m43Enabled) engine.setM43Strength(m43Strength)
+    }
+
+    internal fun setM43Adjustments(value: M43Adjustments) {
+        m43Adjustments = value
+        saveM43Settings()
+        applyM43()
+    }
+
+    internal fun resetM43Adjustments() = setM43Adjustments(M43Adjustments())
+
+    internal fun applyM43() {
+        engine.setM43(if (m43Enabled) m43Recipe() else null)
+    }
+
     internal fun configureAcquisition() {
         val enabled=mode=="Photo" && recipe().mode!=PhotoMode.INSTANT && !(prefs.getBoolean("raw",false) && engine.hasRaw())
         engine.setComputationalEnabled(enabled)
@@ -165,7 +233,9 @@ class CameraActivity : Activity() {
     internal fun cancelDevelopment() {
         if(!computationActive) return
         cancelRequested=true
+        developmentEpoch++
         development.cancel()
+        m43Development.cancel()
         if (computationPending) engine.cancelComputationalCapture()
         tell("Cancelling development")
     }
@@ -299,6 +369,7 @@ class CameraActivity : Activity() {
     private fun imageLayer()=ImageView(this).apply { scaleType=ImageView.ScaleType.FIT_XY;visibility=View.GONE }
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
+        loadM43Settings()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes=window.attributes.apply { layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         root=FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -351,14 +422,23 @@ class CameraActivity : Activity() {
         message.isClickable=false
         root.addView(message)
         engine=CameraEngine(this,texture,::cameraStatus,{ remember(it.photo) })
-        desktop=Desktop(this,{ tell(it) },{ remember(it) })
+        engine.setAutomatedTest(intent.getBooleanExtra("luma_automated_test", false))
+        desktop=Desktop(this,::tell,::remember)
         panels=Panels(this)
         toolbar=LinearLayout(this).apply { gravity=Gravity.CENTER }
         root.addView(toolbar)
         fun top(v:View){toolbar.addView(v,LinearLayout.LayoutParams(0,-1,1f))}
         torchKey=icon("Torch") {
-            if(engine.hasFlash()){torch=!torch;engine.setTorch(torch);torchKey.active=torch}
-            else tell("Torch unavailable on this lens")
+            if(!engine.torchAllowed()) {
+                torch=false;torchKey.active=false
+                tell(engine.flashSafetyDiagnostics())
+            } else {
+                val want=!torch
+                engine.setTorch(want){on,decision ->
+                    torch=on;torchKey.active=on
+                    if(want&&!on) tell(decision.message)
+                }
+            }
         };top(torchKey)
         timerKey=icon("Timer") {
             val t=when(prefs.getInt("timer",0)){0->3;3->10;else->0}
@@ -554,6 +634,7 @@ class CameraActivity : Activity() {
     }
     internal fun updateControls(){
         applyPreviewSettings()
+        applyM43()
         configureAcquisition()
         carousel.removeAllViews()
         for((i,m) in modes.withIndex()){
@@ -708,10 +789,14 @@ class CameraActivity : Activity() {
         val strength=prefs.getInt("developStrength",65)
         val raw=prefs.getBoolean("raw",false) && engine.hasRaw() && !explicitBurst
         val rawDesktop=raw && auto && prefs.getBoolean("sendDng",false)
+        val m43=m43Enabled && !explicitBurst && mode!="Burst" && !m43Development.busy
+        val shotM43Recipe=if(m43) m43Recipe() else null
+        val shotDevelopmentEpoch=developmentEpoch
         val shake=if(gyroAt>0L && SystemClock.elapsedRealtimeNanos()-gyroAt<500_000_000L) gyroMotion else -1f
         val plan=if(local && !raw) ComputationalOptions(recipe.mode.name,recipe.hdr,recipe.night,shake) else null
         if (computationPending) { tell("Acquiring burst · tap to cancel");return }
-        if(local) { computationPending=true;cancelRequested=false }
+        if(local) computationPending=true
+        if(local || m43) cancelRequested=false
         shutter.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         shutter.animate().scaleX(.88f).scaleY(.88f).setDuration(65).withEndAction{shutter.animate().scaleX(1f).scaleY(1f).setDuration(110).start()}.start()
         val started=SystemClock.elapsedRealtime()
@@ -726,24 +811,33 @@ class CameraActivity : Activity() {
             android.util.Log.i("A55Lens","Saved zoom=${bundle.zoom} id=${bundle.cameraId} crop=${bundle.crop} frames=${bundle.originals.size} elapsedMs=$acquisitionMs")
             if(local) computationPending=false
             remember(bundle.photo)
-            val cancelled=bundle.captureCancelled || (local && cancelRequested)
+            val cancelled=bundle.captureCancelled || ((local || m43) &&
+                (cancelRequested || developmentEpoch!=shotDevelopmentEpoch))
             if(!cancelled && auto && shotMode!="OFF" && prefs.getBoolean("autoDevelop",false)) {
                 val dng=bundle.rawOriginal
                 if(rawDesktop && dng!=null)
                     desktop.enqueue(listOf(dng),bundle.crop,"RAW","auto",recipe.profile.lowercase(java.util.Locale.ROOT).replace("luma ",""),
-                        (recipe.strength*100).roundToInt(),bundle.captureId)
-                else desktop.enqueue(bundle.originals,bundle.crop,shotMode,shotModel,style,strength,bundle.captureId)
+                        (recipe.strength*100).roundToInt(),bundle.captureId,bundle.photo)
+                else desktop.enqueue(bundle.originals,bundle.crop,shotMode,shotModel,style,strength,bundle.captureId,bundle.photo)
             }
             val acquisition="Acquisition $acquisitionMs ms · ID ${bundle.cameraId} · ${bundle.zoom}×"
             lastDevelopment="$acquisition\n${bundle.captureDiagnostics}"
-            if(local && !cancelled && development.start(bundle,recipe){ uri,report ->
+            val computationalStarted=local && !cancelled && development.start(bundle,recipe){ uri,report ->
                 lastDevelopment="$acquisition\n$report"
                 if(uri!=null) {
                     remember(uri,compare=bundle.photo)
                     tell(if(bundle.rawMosaic!=null) "RAW development saved" else "${recipe.profile} photograph saved")
                 } else tell(report)
-            }) tell("Original saved · developing · tap to cancel")
-            else tell(when {
+                if(shotM43Recipe!=null && !cancelled && !cancelRequested &&
+                    developmentEpoch==shotDevelopmentEpoch && !isDestroyed)
+                    startM43(bundle,uri ?: bundle.photo,shotM43Recipe)
+            }
+            if(computationalStarted) tell(if(m43) "Original saved · computational + M43 developing · tap to cancel"
+                else "Original saved · developing · tap to cancel")
+            else if(shotM43Recipe!=null && !cancelled && !isDestroyed) {
+                startM43(bundle,bundle.photo,shotM43Recipe)
+                tell("Original saved · developing M43 · tap to cancel")
+            } else tell(when {
                 cancelled -> "Development cancelled · original retained"
                 raw && bundle.rawOriginal!=null -> "DNG and original JPEG saved"
                 plan!=null && bundle.computationalFrames.isEmpty() -> "Original saved · single-frame fallback"
@@ -752,16 +846,28 @@ class CameraActivity : Activity() {
             })
         }
     }
+
+    private fun startM43(bundle:CaptureBundle,source:Uri,recipe:M43Recipe) {
+        val started=m43Development.start(bundle,recipe,sourceUri=source){ uri,report ->
+            lastDevelopment=report
+            if(uri!=null) {
+                remember(uri,compare=source)
+                tell("M43 ${recipe.style.label} photograph saved")
+            } else tell(report)
+        }
+        if(!started) tell("M43 development busy · original retained")
+    }
     private fun remember(uri:Uri,compare:Uri?=null){
         val edit=prefs.edit()
         if(compare!=null) edit.putString("compare:$uri",compare.toString())
         history.remove(uri)
-        val index=if(compare==null) 0 else history.indexOf(compare).let { if(it<0) history.size else it }
+        val index=if(compare==null) 0 else history.indexOf(compare).coerceAtLeast(0)
         history.add(index,uri)
         while(history.size>60) edit.remove("compare:${history.removeAt(history.lastIndex)}")
         edit.putString("history",history.joinToString("\n")).apply()
         latest=history.firstOrNull()
         if(latest==uri) thumbnail(uri)
+        panels.historyChanged?.invoke(history.toList(),uri,compare)
     }
     private fun thumbnail(uri:Uri){
         Thread {
@@ -878,5 +984,5 @@ class CameraActivity : Activity() {
         running=false;ready=false;countdown=false;ui.removeCallbacks(timerCapture);ui.removeCallbacks(tick)
         desktop.stopLive();liveImage.visibility=View.GONE;liveTag.visibility=View.GONE;engine.stop();super.onPause()
     }
-    override fun onDestroy(){ui.removeCallbacksAndMessages(null);qrWorker.shutdown();development.close();engine.release();desktop.close();super.onDestroy()}
+    override fun onDestroy(){ui.removeCallbacksAndMessages(null);qrWorker.shutdown();development.close();m43Development.close();engine.release();desktop.close();super.onDestroy()}
 }

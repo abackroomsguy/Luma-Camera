@@ -27,6 +27,9 @@ import android.view.TextureView
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
+import luma.m43.M43ColorEngine
+import luma.m43.M43GpuProfile
+import luma.m43.M43Recipe
 import kotlin.math.*
 
 class CameraEngine(
@@ -100,6 +103,21 @@ class CameraEngine(
     private var generation = 0
     private var ev = 0
     private var torch = false
+    private val flashSafety = FlashSafetyInterlock()
+    private val torchTick: Runnable = object : Runnable {
+        override fun run() {
+            if (released || !running) {
+                disableTorch("camera inactive")
+                return
+            }
+            if (flashSafety.tick()) {
+                disableTorch("continuous-on limit")
+                status("Torch off · safety limit")
+            } else if (torch) {
+                camera.postDelayed(this, 1_000L)
+            }
+        }
+    }
     private var iso: Int? = null
     private var time: Long? = null
     private var wb = R.CONTROL_AWB_MODE_AUTO
@@ -114,6 +132,7 @@ class CameraEngine(
     private var lastRequestedRoute: String? = null
     private val reconcileZoom = Runnable { if (!released) reconcile() }
     private var previewSettings = PreviewSettings()
+    @Volatile private var m43Profile: M43GpuProfile? = null
     private var thermalStatus = 0
     private var focusLocked = false
     private var cancelFocusTrigger = false
@@ -208,10 +227,47 @@ class CameraEngine(
         previewSettings = settings
         updateRenderer { it.enhancement = settings }
     }
+
+    /**
+     * Applies an M43 recipe to the viewfinder. Compilation happens once on the
+     * camera thread; the GL thread only receives the flattened uniform block.
+     * A null recipe is an exact pass-through.
+     */
+    internal fun setM43(recipe: M43Recipe?) = post {
+        m43Profile = recipe?.let { runCatching { M43ColorEngine.gpuProfile(it) }.getOrNull() }
+        updateRenderer { it.setM43(m43Profile) }
+    }
+
+    /** Strength-only update so preview switching never re-uploads a LUT texture. */
+    internal fun setM43Strength(value: Float) = post {
+        val profile = m43Profile ?: return@post
+        m43Profile = profile.copy(strength = value.coerceIn(0f, 1f))
+        updateRenderer { it.setM43Strength(value.coerceIn(0f, 1f)) }
+    }
     internal fun updateThermalStatus(value: Int) = post {
         thermalStatus = value
+        val decision = flashSafety.setThermalStatus(value)
+        if (decision == TorchDecision.DENIED_THERMAL && torch) {
+            disableTorch("severe thermal status")
+            status("Torch off · severe thermal status")
+        }
         updateRenderer { it.thermal = value }
     }
+
+    /** Automated test launches must call this before opening the camera. */
+    internal fun setAutomatedTest(enabled: Boolean) = post {
+        flashSafety.setAutomatedTest(enabled)
+        if (enabled && torch) {
+            disableTorch("automated test")
+            status("Torch off · automated test")
+        }
+    }
+
+    internal fun torchAllowed(): Boolean =
+        running && !released && session != null && series == null && selected()?.id == lens?.id &&
+            hasFlash() && !flashSafety.automatedTest && flashSafety.thermalStatus < FlashSafetyInterlock.THERMAL_SEVERE
+
+    internal fun flashSafetyDiagnostics(): String = flashSafety.diagnostics()
     internal fun resetPreviewEnhancement() = post { updateRenderer { it.resetEnhancement() } }
     internal fun previewStats(): PreviewStats = renderer?.aiStats ?: PreviewStats()
     internal fun nativeCameraFps() = nativeFps
@@ -260,7 +316,11 @@ class CameraEngine(
         ui.post { if (!released) onStatus(message) }
     }
     private fun post(action: ()->Unit) { if (!released) camera.post {
-        if (!released) try { action() } catch (e: Exception) { status("Camera: ${e.message}") }
+        if (!released) try { action() } catch (e: Exception) {
+            // Clearing a Boolean cannot cancel an already submitted repeating
+            // request. Retire the camera before doing any slower video cleanup.
+            failed("Camera: ${e.message}")
+        }
     } }
 
     fun start() {
@@ -288,7 +348,7 @@ class CameraEngine(
 
     fun stop() {
         orientationSensor.disable()
-        post { running = false; finishVideo(); closeCamera() }
+        post { running = false; closeCamera(); finishVideo() }
     }
 
     fun release() {
@@ -296,13 +356,29 @@ class CameraEngine(
         released = true
         orientationSensor.disable()
         camera.post {
-            running = false; finishVideo(); closeCamera()
-            updateRenderer { it.close() }
-            renderer = null
-            graphics.quitSafely()
-            writer.shutdown()
-            worker.quitSafely()
+            running = false
+            closeCamera()
+            try {
+                finishVideo()
+            } catch (e: Exception) {
+                Log.w("A55Camera", "Video cleanup during release failed", e)
+            } finally {
+                updateRenderer { it.close() }
+                renderer = null
+                graphics.quitSafely()
+                writer.shutdown()
+                worker.quitSafely()
+            }
         }
+    }
+
+    /** Submit an OFF preview; a rejected request retires the camera in repeatPreview(). */
+    private fun disableTorch(reason: String) {
+        val wasOn = torch || flashSafety.isOn
+        torch = false
+        camera.removeCallbacks(torchTick)
+        flashSafety.forceOff(reason)
+        if (wasOn) repeatPreview()
     }
 
     private fun displayDegrees(): Int = (preview.display?.rotation ?: Surface.ROTATION_0) * 90
@@ -339,6 +415,7 @@ class CameraEngine(
                     it.enhancement = settings
                     it.thermal = thermal
                     it.videoOptions = videoOptions
+                    it.setM43(m43Profile)
                 }
             }
             renderer = created
@@ -364,8 +441,8 @@ class CameraEngine(
         // Let the render thread retire its EGL surface before releasing the texture.
         camera.post {
             if (target === st) {
-                finishVideo()
                 closeCamera()
+                runCatching { finishVideo() }.onFailure { Log.w("A55Camera", "Video cleanup after surface loss failed", it) }
                 updateRenderer { it.close() }
                 renderer=null; target=null
             }
@@ -423,7 +500,24 @@ class CameraEngine(
     }
 
     fun setExposure(steps:Int) = post { ev=steps; repeatPreview() }
-    fun setTorch(on:Boolean) = post { torch=on; repeatPreview() }
+    internal fun setTorch(on:Boolean, result:((Boolean,TorchDecision)->Unit)?=null) = post {
+        val decision = if (on && (!running || session == null || device == null ||
+                series != null || selected()?.id != lens?.id)) {
+            disableTorch("camera unavailable for manual torch")
+            TorchDecision.DENIED_DISABLED
+        } else flashSafety.request(on, userInitiated = true, flashAvailable = hasFlash())
+        torch = on && decision == TorchDecision.ALLOWED
+        if (on && !torch) {
+            status(decision.message)
+        }
+        if (torch) {
+            camera.removeCallbacks(torchTick)
+            camera.postDelayed(torchTick, 1_000L)
+        } else camera.removeCallbacks(torchTick)
+        repeatPreview()
+        val applied = torch
+        result?.let { callback -> ui.post { callback(applied, decision) } }
+    }
     fun setManual(iso:Int?,exposureNs:Long?) = post { this.iso=iso; time=exposureNs; repeatPreview() }
     fun setWhiteBalance(mode:Int) = post { wb=mode; repeatPreview() }
     fun setFocusDistance(diopters:Float?) = post { focusDpt=diopters; focusArea=null; repeatPreview() }
@@ -514,32 +608,53 @@ class CameraEngine(
 
     private fun failed(reason:String) {
         running=false
-        finishVideo()
         closeCamera()
+        runCatching { finishVideo() }.onFailure { Log.w("A55Camera", "Video cleanup after camera error failed", it) }
         status(reason)
     }
 
     private fun clearReaders() {
-        session?.close(); session=null
-        rawImage?.close(); rawImage=null; rawResult=null
-        jpeg?.close(); jpeg=null
-        yuvReader?.close(); yuvReader=null
-        rawReader?.close(); rawReader=null
+        val oldSession=session; session=null
+        val oldRawImage=rawImage; rawImage=null; rawResult=null
+        val oldJpeg=jpeg; jpeg=null
+        val oldYuv=yuvReader; yuvReader=null
+        val oldRawReader=rawReader; rawReader=null
+        // A failed reader/session close must not prevent the device itself from
+        // closing, or leave stale references available to late callbacks.
+        runCatching { oldSession?.close() }.onFailure { Log.w("A55Camera", "Session close failed", it) }
+        runCatching { oldRawImage?.close() }.onFailure { Log.w("A55Camera", "RAW image close failed", it) }
+        runCatching { oldJpeg?.close() }.onFailure { Log.w("A55Camera", "JPEG reader close failed", it) }
+        runCatching { oldYuv?.close() }.onFailure { Log.w("A55Camera", "YUV reader close failed", it) }
+        runCatching { oldRawReader?.close() }.onFailure { Log.w("A55Camera", "RAW reader close failed", it) }
         firstFramePending.set(false)
         updateRenderer { it.disconnect() }
         surface=null
     }
     private fun closeCamera() {
         generation++
+        torch = false
+        camera.removeCallbacks(torchTick)
+        flashSafety.forceOff("camera closed")
         series?.let { b ->
             reject(b.onRejected,CaptureRejectionReason.INTERRUPTED,"Capture interrupted · completed originals are saved")
         }
         series=null; announce=false
-        clearReaders()
-        device?.let { closing=true; it.close() }
+        val opened=device
         device=null
-        // If an open operation is in flight, its callback observes the generation change.
         lens=null
+        // Stop the old repeating torch request, then close the device even if
+        // flushing or releasing one of its readers fails.
+        runCatching { session?.stopRepeating() }.onFailure { Log.w("A55Camera", "Stop repeating during close failed", it) }
+        runCatching { session?.abortCaptures() }.onFailure { Log.w("A55Camera", "Abort captures during close failed", it) }
+        try {
+            clearReaders()
+        } finally {
+            opened?.let {
+                closing=true
+                runCatching { it.close() }.onFailure { error -> Log.w("A55Camera", "Camera device close failed", error) }
+            }
+        }
+        // If an open operation is in flight, its callback observes the generation change.
     }
 
     @Suppress("DEPRECATION")
@@ -611,7 +726,7 @@ class CameraEngine(
         if (inventory?.isPinned(lens)==true) device.createCaptureRequest(template,setOf(lens.id))
         else device.createCaptureRequest(template)
 
-    private fun controls(b:R.Builder,l:Lens) {
+    private fun controls(b:R.Builder,l:Lens,allowTorch:Boolean=false) {
         b.set(R.CONTROL_MODE,R.CONTROL_MODE_AUTO)
         if (R.DISTORTION_CORRECTION_MODE_FAST in (l.c.get(C.DISTORTION_CORRECTION_AVAILABLE_MODES) ?: intArrayOf()))
             b.set(R.DISTORTION_CORRECTION_MODE,R.DISTORTION_CORRECTION_MODE_FAST)
@@ -638,7 +753,11 @@ class CameraEngine(
             if ((l.c.get(C.CONTROL_MAX_REGIONS_AE) ?: 0)>0) b.set(R.CONTROL_AE_REGIONS,arrayOf(area))
             if ((l.c.get(C.CONTROL_MAX_REGIONS_AF) ?: 0)>0) b.set(R.CONTROL_AF_REGIONS,arrayOf(area))
         }
-        if (l.c.get(C.FLASH_INFO_AVAILABLE)==true) b.set(R.FLASH_MODE,if (torch) R.FLASH_MODE_TORCH else R.FLASH_MODE_OFF)
+        // Only the ordinary live preview opts into manual torch use. Capture
+        // requests and AE-settling previews remain OFF throughout a still series.
+        b.set(R.FLASH_MODE, if (allowTorch && running && !released && series == null &&
+            torch && flashSafety.isOn && l.c.get(C.FLASH_INFO_AVAILABLE) == true)
+            R.FLASH_MODE_TORCH else R.FLASH_MODE_OFF)
         if (R.LENS_OPTICAL_STABILIZATION_MODE_ON in (l.c.get(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()))
             b.set(R.LENS_OPTICAL_STABILIZATION_MODE,R.LENS_OPTICAL_STABILIZATION_MODE_ON)
     }
@@ -670,7 +789,7 @@ class CameraEngine(
         val d=device ?: return; val s=session ?: return; val l=lens ?: return
         try {
             val b=request(d,CameraDevice.TEMPLATE_PREVIEW,l)
-            b.addTarget(surface!!); controls(b,l)
+            b.addTarget(surface!!); controls(b,l,allowTorch=true)
             val fast = l.previewFps
             val desiredFps = videoOptions?.fps ?: fast?.upper
             val fixed = desiredFps?.let { android.util.Range(it,it) }
@@ -690,7 +809,11 @@ class CameraEngine(
                 b.set(R.CONTROL_AF_TRIGGER,R.CONTROL_AF_TRIGGER_IDLE)
             }
             s.setRepeatingRequest(b.build(),meter,camera)
-        } catch(e:Exception) { status("Preview control: ${e.message}") }
+        } catch(e:Exception) {
+            // In particular, never leave the old TORCH request running when an
+            // OFF request could not be submitted. Camera closure is the fallback.
+            failed("Preview control: ${e.message}")
+        }
     }
 
     fun focus(x:Float,y:Float,lock:Boolean=false) = post {
@@ -746,6 +869,8 @@ class CameraEngine(
         val b=series ?: return@post
         val t=b.temporal ?: return@post
         if(b.finishing) return@post
+        disableTorch("capture cancelled")
+        if (series !== b) return@post // Off-request failure already closed/rejected the series.
         t.cancelled=true
         t.waiting=false
         b.n=t.submitted.coerceAtLeast(1)
@@ -770,6 +895,13 @@ class CameraEngine(
             }
             if (series!=null) {
                 reject(onCaptureRejected,CaptureRejectionReason.BUSY,"Capture in progress")
+                return@post
+            }
+            // An OFF still request alone is insufficient: an ON repeating preview
+            // can otherwise resume between burst frames and after the shutter.
+            disableTorch("still capture")
+            if (session==null || device==null) {
+                reject(onCaptureRejected,CaptureRejectionReason.UNAVAILABLE,"Camera closed while disabling torch")
                 return@post
             }
             val rotation=captureRotation.takeUnless { it==OrientationEventListener.ORIENTATION_UNKNOWN } ?: -display
@@ -815,7 +947,7 @@ class CameraEngine(
                         }
                     }
                     setTag(i)
-                    controls(this,b.lens)
+                    controls(this,b.lens,allowTorch=false)
                     if(!b.requestedPlan && b.n==1 && !b.raw && !torch && iso==null && time==null &&
                         videoOptions==null && b.lens.halZsl) {
                         set(R.CONTROL_ENABLE_ZSL,true)
@@ -1066,6 +1198,8 @@ class CameraEngine(
 
     private fun abortSeries(reason:String) {
         val b=series ?: return
+        disableTorch("capture aborted")
+        if (series !== b) return // Off-request failure already closed/rejected the series.
         series=null
         rawImage?.close(); rawImage=null; rawResult=null
         reject(b.onRejected,CaptureRejectionReason.FAILED,reason)

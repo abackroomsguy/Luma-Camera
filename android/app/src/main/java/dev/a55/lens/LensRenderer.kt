@@ -8,12 +8,19 @@ import android.opengl.EGLConfig
 import android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES
 import android.opengl.GLES20.*
 import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
+import luma.m43.M43ColorMath
+import luma.m43.M43GpuProfile
+import luma.m43.M43ProfileRegistry
+import luma.m43.M43PreviewShader
+import luma.m43.M43Style
+import luma.m43.M43Transfer
 
 // One GL owner consumes the camera buffer once and draws the magnified view and its overview.
 internal class LensRenderer(target: SurfaceTexture, private val handler: Handler, assets: AssetManager, private val onFrame: () -> Unit) {
@@ -87,6 +94,27 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     private var locStepY = 0
     private var locDetailWeight = 0
     private var locTools = 0
+    private var locM43Strength = 0
+    private var locM43Matrix = 0
+    private var locM43Tone = 0
+    private var locM43Areas = 0
+    private var locM43Hues = 0
+    private var locM43Shoulder = 0
+    private var locM43Transfer = 0
+    private var locM43Lut = 0
+    private var locM43LutSize = 0
+    private var locM43LutLayout = 0
+    // M43 preview state. The profile is a flat uniform block; the only large
+    // resource is one reusable 2D LUT atlas (RGBA8, 198x198 at 33^3).
+    private var m43Profile: M43GpuProfile? = null
+    private var m43StrengthOverride: Float? = null
+    private var m43LutTexture = 0
+    private var m43LutSize = 0
+    private var m43LutColumns = 0
+    private var m43LutRows = 0
+    private var m43LutKey: FloatArray? = null
+    private var m43LutUpload = ByteBuffer.allocateDirect(0)
+    private var m43Closed = false
     var videoOptions: VideoOptions? = null
     var horizonRoll = 0f
     private var recordingSurface = EGL14.EGL_NO_SURFACE
@@ -154,10 +182,16 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         """)
         val fs = shader(GL_FRAGMENT_SHADER,"""
             #extension GL_OES_EGL_image_external : require
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            uniform highp samplerExternalOES image;
+            uniform highp sampler2D detailMap;
+            #else
             precision mediump float;
-            uniform samplerExternalOES image;
+            uniform mediump samplerExternalOES image;
+            uniform mediump sampler2D detailMap;
+            #endif
             uniform vec3 gain;
-            uniform sampler2D detailMap;
             uniform float detailWeight;
             uniform float filterStrength;
             uniform vec2 stepX;
@@ -166,6 +200,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             varying vec2 uv;
             varying vec2 screen;
             const vec3 luma = vec3(.299,.587,.114);
+            ${M43PreviewShader.FUNCTIONS}
             void main() {
                 vec3 rgb = texture2D(image,uv).rgb;
                 float y = dot(rgb,luma);
@@ -186,6 +221,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
                     rgb += ai.r*valid*detailWeight;
                 }
                 rgb = clamp(rgb * gain,0.0,1.0);
+                rgb = m43Apply(rgb);
                 if (videoTools.y > 0.0) {
                     vec3 palette;
                     if (y < .10) palette = vec3(.24,.12,.57);
@@ -217,8 +253,117 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         locStepY = glGetUniformLocation(program,"stepY")
         locTools = glGetUniformLocation(program,"videoTools")
         locDetailWeight = glGetUniformLocation(program,"detailWeight")
+        locM43Strength = glGetUniformLocation(program,"m43Strength")
+        locM43Matrix = glGetUniformLocation(program,"m43Matrix")
+        locM43Tone = glGetUniformLocation(program,"m43Tone")
+        locM43Areas = glGetUniformLocation(program,"m43Areas")
+        locM43Hues = glGetUniformLocation(program,"m43Hues")
+        locM43Shoulder = glGetUniformLocation(program,"m43Shoulder")
+        locM43Transfer = glGetUniformLocation(program,"m43Transfer")
+        locM43Lut = glGetUniformLocation(program,"m43Lut")
+        locM43LutSize = glGetUniformLocation(program,"m43LutSize")
+        locM43LutLayout = glGetUniformLocation(program,"m43LutLayout")
         glUseProgram(program)
+        glUniform1i(glGetUniformLocation(program,"image"),0)
         glUniform1i(glGetUniformLocation(program,"detailMap"),1)
+        glUniform1i(locM43Lut,2)
+        glUniform1f(locM43Strength,0f)
+        glUniform1f(locM43LutSize,0f)
+    }
+
+    /** Called through CameraEngine.updateRenderer, on this renderer's GL thread. */
+    fun setM43(profile: M43GpuProfile?) {
+        check(Looper.myLooper() == handler.looper) { "M43 updates must run on the GL owner" }
+        if (m43Closed) return
+        glUseProgram(program)
+        if (profile == null) {
+            m43Profile = null
+            m43StrengthOverride = null
+            glUniform1f(locM43Strength,0f)
+            glUniform1f(locM43LutSize,0f)
+            return
+        }
+        require(profile.strength.isFinite() && profile.strength in 0f..1f)
+        val matrix = M43ColorMath.multiply3(profile.matrix,
+            M43ColorMath.multiply3(profile.wbMatrix,profile.inputMatrix))
+        require(matrix.all { it.isFinite() }) { "Non-finite M43 matrix" }
+        // GLES requires transpose=false; convert the Kotlin row-major matrix here.
+        val columnMajor = FloatArray(9) { matrix[(it % 3)*3 + it/3] }
+        glUniformMatrix3fv(locM43Matrix,1,false,columnMajor,0)
+        glUniform4f(locM43Tone,profile.contrast,profile.saturation,profile.shadows,profile.highlights)
+        glUniform4f(locM43Areas,profile.skinProtection,profile.foliage,profile.sky,
+            if (profile.monochrome) 1f else 0f)
+        glUniform4f(locM43Hues,profile.greenHue,profile.skyHue,profile.skinHue,profile.hueRotation)
+        // Match M43Pipeline's style shoulder separately from its adjusted tone highlights.
+        val style = requireNotNull(M43Style.fromKey(profile.styleKey)) { "Unknown M43 style" }
+        glUniform1f(locM43Shoulder,M43ProfileRegistry.profile(style).highlights.coerceIn(0f,.65f))
+        glUniform1i(locM43Transfer,when(profile.inputTransfer) {
+            M43Transfer.SRGB -> 0
+            M43Transfer.BT709 -> 1
+            M43Transfer.LINEAR -> 2
+        })
+        configureM43Lut(profile)
+        m43Profile = profile
+        m43StrengthOverride = null
+        glUniform1f(locM43Strength,profile.strength)
+    }
+
+    /** A strength change touches only a scalar; it never reallocates/reuploads a LUT. */
+    fun setM43Strength(value: Float) {
+        check(Looper.myLooper() == handler.looper) { "M43 updates must run on the GL owner" }
+        if (m43Closed) return
+        m43StrengthOverride = if (value.isFinite()) value.coerceIn(0f,1f) else 0f
+    }
+
+    private fun configureM43Lut(profile: M43GpuProfile) {
+        val data = profile.lutData
+        if (data == null) {
+            require(profile.lutSize == 0) { "M43 LUT samples missing" }
+            glUniform1f(locM43LutSize,0f)
+            return
+        }
+        val size = profile.lutSize
+        require(size in 2..65 && data.size == size*size*size*3 && data.all { it.isFinite() && it in 0f..1f }) {
+            "M43 preview requires a bounded SDR LUT (finite output samples in 0..1)"
+        }
+        if (m43LutSize != size || m43LutKey?.contentEquals(data) != true) {
+            val columns = ceil(sqrt(size.toDouble())).toInt()
+            val rows = (size+columns-1)/columns
+            val w = columns*size
+            val h = rows*size
+            val limit = IntArray(1)
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE,limit,0)
+            require(w <= limit[0] && h <= limit[0]) { "M43 LUT exceeds texture size" }
+            val bytes = w*h*4
+            if (m43LutUpload.capacity() < bytes) m43LutUpload = ByteBuffer.allocateDirect(bytes)
+            m43LutUpload.clear()
+            m43LutUpload.limit(bytes)
+            // Texture filtering is NEAREST; every tetrahedral vertex is sampled at its center.
+            for (z in 0 until size) for (y in 0 until size) for (x in 0 until size) {
+                val src = ((z*size+y)*size+x)*3
+                val dst = ((z/columns*size+y)*w + z%columns*size+x)*4
+                for (c in 0..2) m43LutUpload.put(dst+c,(data[src+c].coerceIn(0f,1f)*255f).roundToInt().toByte())
+                m43LutUpload.put(dst+3,0xff.toByte())
+            }
+            if (m43LutTexture == 0) {
+                val names = IntArray(1)
+                glGenTextures(1,names,0)
+                m43LutTexture = names[0]
+            }
+            glActiveTexture(GL_TEXTURE2)
+            glBindTexture(GL_TEXTURE_2D,m43LutTexture)
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST)
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST)
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE)
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
+            glPixelStorei(GL_UNPACK_ALIGNMENT,4)
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,m43LutUpload)
+            glActiveTexture(GL_TEXTURE0)
+            m43LutSize=size; m43LutColumns=columns; m43LutRows=rows
+            m43LutKey=data.copyOf()
+        }
+        glUniform1f(locM43LutSize,size.toFloat())
+        glUniform2f(locM43LutLayout,m43LutColumns.toFloat(),m43LutRows.toFloat())
     }
 
     private fun shader(type: Int, code: String): Int {
@@ -267,8 +412,12 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     }
 
     private fun draw(w:Int,h:Int,scale:Float,rgb:FloatArray,filter:Float = 0f,detail:Int = 0,weight:Float = 0f,
-                     video: VideoOptions? = null, monitor: Boolean = false) {
+                     video: VideoOptions? = null, monitor: Boolean = false, applyM43: Boolean = true) {
         glUseProgram(program)
+        glUniform1f(locM43Strength,if (applyM43 && m43Profile != null)
+            m43StrengthOverride ?: m43Profile!!.strength else 0f)
+        glActiveTexture(GL_TEXTURE2)
+        glBindTexture(GL_TEXTURE_2D,m43LutTexture)
         glActiveTexture(GL_TEXTURE0)
         glBindTexture(GL_TEXTURE_EXTERNAL_OES,tex)
         glUniformMatrix4fv(locMatrix,1,false,uv,0)
@@ -313,7 +462,8 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         val now = SystemClock.elapsedRealtime()
         if (lastMean == null || zoom >= NAVIGATION_ZOOM && now-lastThumb>=220 || now-lastThumb>=350) {
             lastThumb = now
-            draw(8,8,crop,white)
+            // Exposure/lens-transition measurements use the source, not a graded feedback loop.
+            draw(8,8,crop,white,applyM43=false)
             meanPixel.clear()
             glReadPixels(0,0,8,8,GL_RGBA,GL_UNSIGNED_BYTE,meanPixel)
             val avg = scratch.apply { fill(0f) }
@@ -378,16 +528,21 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             }
         }
         lastSourceTimestamp = timestamp
-        if (neural?.submit(currentEnhancement,crop,outputW,outputH,thermal) { w,h -> draw(w,h,crop,white) } == true) {
+        if (neural?.submit(currentEnhancement,crop,outputW,outputH,thermal) { w,h -> draw(w,h,crop,white,applyM43=false) } == true) {
             handler.removeCallbacks(pollAi)
             handler.postDelayed(pollAi, 3)
         }
     }
 
     fun close() {
+        if (m43Closed) return
+        m43Closed = true
         handler.removeCallbacks(pollAi)
         detachEncoder()
         disconnect(); neural?.close(); glDeleteProgram(program)
+        if (m43LutTexture != 0) glDeleteTextures(1,intArrayOf(m43LutTexture),0)
+        m43LutTexture=0; m43LutKey=null
+        m43LutUpload=ByteBuffer.allocateDirect(0)
         EGL14.eglMakeCurrent(egl,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
         EGL14.eglDestroySurface(egl,window); EGL14.eglDestroyContext(egl,context)
         EGL14.eglReleaseThread(); EGL14.eglTerminate(egl)
