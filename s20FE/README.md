@@ -1,8 +1,8 @@
 # Luma Camera for Galaxy S20 FE
 
 This build recognizes Samsung model families SM-G780 and SM-G781. It uses
-0.5× as the ultrawide preset, 1× as the main-camera preset, and each accessible
-telephoto module's Camera2-derived field of view as its switch point. Below 1×
+0.5× for ultrawide, 1× for main, and an explicit 3× handoff to the
+telephoto when Camera2 exposes it. Framing uses the module's actual field of view. Below 1×
 the ultrawide uses its widest available framing whenever the requested framing
 would exceed the sensor's view. The focal-length readout tracks that limit.
 

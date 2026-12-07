@@ -155,14 +155,16 @@ internal class LensInventory(private val manager: CameraManager) {
         else if (logical!=null && ultra!=null && main!=null) {
         (ultra.horizontalPower/main.horizontalPower).coerceIn(.1f,1f)
     } else if (ultra!=null) .6f else 1f
-    fun transitionZooms(): List<Float> = if (samsungS20Fe) s20FeTeleRoutes.map(::nativeRatio)
+    private fun s20FeHandoff(lens: Lens) = if (lens==s20FeTeleRoutes.firstOrNull()) 3f else nativeRatio(lens).coerceAtLeast(3f)
+
+    fun transitionZooms(): List<Float> = if (samsungS20Fe) s20FeTeleRoutes.map(::s20FeHandoff)
         else if (!simulated) opticalRoutes.drop(1).map(::nativeRatio) else buildList {
         if (ultra!=null) add(MAIN_HANDOFF)
         if (tele!=null) add(TELE_HANDOFF)
     }
 
     fun route(z: Float): Lens? = if(samsungS20Fe) {
-        if(z<1f) ultra ?: main else s20FeTeleRoutes.lastOrNull { nativeRatio(it)<=z } ?: main
+        if(z<1f) ultra ?: main else s20FeTeleRoutes.lastOrNull { s20FeHandoff(it)<=z } ?: main
     }
         else if(!simulated) opticalRoutes.lastOrNull { nativeRatio(it)<=z }
         ?: opticalRoutes.firstOrNull() else when {
@@ -212,7 +214,7 @@ internal class LensInventory(private val manager: CameraManager) {
         appendLine("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
         appendLine("Camera2 public IDs: ${devices.joinToString { it.id }}")
         appendLine("Concurrent camera sets: $concurrent")
-        if (samsungS20Fe) appendLine("S20 FE routes · ultrawide ${ultra?.id ?: "unavailable"} · main ${main?.id ?: "unavailable"} · telephoto ${s20FeTeleRoutes.joinToString { "${it.id} at ${nativeRatio(it)}×" }.ifEmpty { "unavailable" }}")
+        if (samsungS20Fe) appendLine("S20 FE routes · ultrawide ${ultra?.id ?: "unavailable"} · main ${main?.id ?: "unavailable"} · telephoto ${s20FeTeleRoutes.joinToString { "${it.id} at ${s20FeHandoff(it)}× (native ${nativeRatio(it)}×)" }.ifEmpty { "unavailable" }}")
         else if (!simulated) appendLine("Measured FOV routes from widest to longest: ${opticalRoutes.joinToString { "${it.id} at ${nativeRatio(it)}×" }}")
         else if (logical != null) appendLine("Logical rear: ${logical.id} · pinned physical UW ${ultra?.id}; main ${main?.id}; tele ${tele?.id} · application zoom ${minimumZoom()}–100 · transfer points ${transitionZooms()} · HAL zoom range ${logical.zoomRange}")
         else appendLine("Ultrawide: ${ultra?.id}; main: ${main?.id}. Threshold: ${MAIN_HANDOFF}×")
