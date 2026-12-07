@@ -58,7 +58,8 @@ key="$root/.private/device-build.jks"
 if [[ ! -f $key ]]; then
     (umask 077; keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias local -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=A55 Lens Local Build')
 fi
-apk="$root/builds/a55-lens.apk"
+apk=${LUMA_APK_OUTPUT:-"$root/builds/a55-lens.apk"}
+mkdir -p "$(dirname "$apk")"
 "$bt/apksigner" sign --ks "$key" --ks-pass pass:android --v4-signing-enabled false --out signed.apk aligned.apk
 "$bt/apksigner" verify --verbose signed.apk
 mv signed.apk "$apk"

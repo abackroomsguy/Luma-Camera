@@ -107,6 +107,9 @@ internal class LensInventory(private val manager: CameraManager) {
         it.horizontalPower.isFinite() && it.jpeg != null && it.preview != null }
     private val direct = rear.filter { it.c.physicalCameraIds.isEmpty() }
     private val samsungA55 = android.os.Build.MODEL.startsWith("SM-A556",ignoreCase=true)
+    private val samsungS20Fe = android.os.Build.MODEL.uppercase(java.util.Locale.ROOT).let {
+        it.startsWith("SM-G780") || it.startsWith("SM-G781")
+    }
     private val pixel10 = android.os.Build.MANUFACTURER.equals("Google",true) && android.os.Build.MODEL=="Pixel 10"
     private val simulated=samsungA55 || pixel10
     val logical = rear.filter { !samsungA55 && it.c.physicalCameraIds.size > 1 }
@@ -142,20 +145,26 @@ internal class LensInventory(private val manager: CameraManager) {
         if(isEmpty()) main?.let(::add)
     }
     private fun nativeRatio(l:Lens)=l.horizontalPower/(main?.horizontalPower ?: l.horizontalPower)
+    private val s20FeTeleRoutes = if(samsungS20Fe) opticalRoutes.filter { nativeRatio(it)>1.2f } else emptyList()
     private val concurrent = runCatching { manager.concurrentCameraIds }.getOrDefault(emptySet())
 
     fun isPinned(lens: Lens?) = lens != null && physical.any { it.id==lens.id }
     fun cameraId(lens: Lens) = if (isPinned(lens)) logical!!.id else lens.id
-    fun minimumZoom(): Float = if (!simulated) opticalRoutes.firstOrNull()?.let(::nativeRatio) ?: 1f
+    fun minimumZoom(): Float = if (samsungS20Fe && ultra!=null) .5f
+        else if (!simulated) opticalRoutes.firstOrNull()?.let(::nativeRatio) ?: 1f
         else if (logical!=null && ultra!=null && main!=null) {
         (ultra.horizontalPower/main.horizontalPower).coerceIn(.1f,1f)
     } else if (ultra!=null) .6f else 1f
-    fun transitionZooms(): List<Float> = if (!simulated) opticalRoutes.drop(1).map(::nativeRatio) else buildList {
+    fun transitionZooms(): List<Float> = if (samsungS20Fe) s20FeTeleRoutes.map(::nativeRatio)
+        else if (!simulated) opticalRoutes.drop(1).map(::nativeRatio) else buildList {
         if (ultra!=null) add(MAIN_HANDOFF)
         if (tele!=null) add(TELE_HANDOFF)
     }
 
-    fun route(z: Float): Lens? = if(!simulated) opticalRoutes.lastOrNull { nativeRatio(it)<=z }
+    fun route(z: Float): Lens? = if(samsungS20Fe) {
+        if(z<1f) ultra ?: main else s20FeTeleRoutes.lastOrNull { nativeRatio(it)<=z } ?: main
+    }
+        else if(!simulated) opticalRoutes.lastOrNull { nativeRatio(it)<=z }
         ?: opticalRoutes.firstOrNull() else when {
         usesUltrawide(z) -> ultra ?: main
         z >= TELE_HANDOFF && tele != null -> tele
@@ -178,7 +187,8 @@ internal class LensInventory(private val manager: CameraManager) {
     fun equivalent(z: Float,lens: Lens): Float {
         // Report the horizontal field of view on a common main-sensor reference across modules.
         val reference = main?.equivalent
-        return if (!samsungA55 && reference != null) reference * z.coerceAtLeast(minimumZoom())
+        return if (samsungS20Fe) lens.equivalent * crop(z,lens)
+        else if (!samsungA55 && reference != null) reference * z.coerceAtLeast(minimumZoom())
         else lens.equivalent * crop(z,lens)
     }
 
@@ -202,7 +212,8 @@ internal class LensInventory(private val manager: CameraManager) {
         appendLine("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
         appendLine("Camera2 public IDs: ${devices.joinToString { it.id }}")
         appendLine("Concurrent camera sets: $concurrent")
-        if (!simulated) appendLine("Measured FOV routes from widest to longest: ${opticalRoutes.joinToString { "${it.id} at ${nativeRatio(it)}×" }}")
+        if (samsungS20Fe) appendLine("S20 FE routes · ultrawide ${ultra?.id ?: "unavailable"} · main ${main?.id ?: "unavailable"} · telephoto ${s20FeTeleRoutes.joinToString { "${it.id} at ${nativeRatio(it)}×" }.ifEmpty { "unavailable" }}")
+        else if (!simulated) appendLine("Measured FOV routes from widest to longest: ${opticalRoutes.joinToString { "${it.id} at ${nativeRatio(it)}×" }}")
         else if (logical != null) appendLine("Logical rear: ${logical.id} · pinned physical UW ${ultra?.id}; main ${main?.id}; tele ${tele?.id} · application zoom ${minimumZoom()}–100 · transfer points ${transitionZooms()} · HAL zoom range ${logical.zoomRange}")
         else appendLine("Ultrawide: ${ultra?.id}; main: ${main?.id}. Threshold: ${MAIN_HANDOFF}×")
         appendLine("Lens facing 0 = front, 1 = back. Stabilization 0 = off, 1 = on. AF 0 = off, 1 = auto, 4 = continuous picture.")
