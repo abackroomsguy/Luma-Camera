@@ -18,7 +18,8 @@ internal data class PreviewSettings(
     val autoZoom: Float = 5f,
     val strength: Float = 0.65f,
     val benchmarkModel: PreviewModel? = null,
-    val benchmarkSide: Int = 0
+    val benchmarkSide: Int = 0,
+    val splitComparison: Boolean = false
 ) {
     fun level(zoom: Float) = if (mode != PreviewMode.AUTO) mode else when {
         zoom < autoZoom -> PreviewMode.OFF
@@ -152,7 +153,7 @@ internal class LocalPreview(private val assets: AssetManager) {
             val current = slots[front]
             if (now - current.readyAt < 105_000_000L && abs(crop / current.crop - 1f) < .013f) {
                 detail = current.output
-                detailStrength = (if (level == PreviewMode.HIGH) .72f else .42f) * settings.strength
+                detailStrength = (if (level == PreviewMode.HIGH) 1.15f else .72f) * settings.strength
             }
         }
         stats = PreviewStats(level, chosen.label, "OpenGL ES compute · FP16 storage", sourceWidth, sourceHeight,

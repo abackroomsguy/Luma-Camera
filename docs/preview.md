@@ -32,3 +32,17 @@ The app saved a 2× burst of three 4080×3060 originals plus a separate 4080×30
 ## Repeat
 
 With the app built and an authorized A55 connected, run `tests/camera2/run.sh` for lens selection, captures and restart. Run `tests/camera2/run.sh --benchmark` for the six preview cases. Optional `--benchmark true` requests fixed FPS when the camera exposes the corresponding AE range. The probe holds the shared `/tmp/a55-adb.lock` with `flock` for install, launch, capture and measurements. Use `python3 scripts/pack-preview-models.py` to reproduce the bundled weights.
+
+### Comparing local preview detail
+
+Tap **AI → High** for the stronger on-device neural preview. Under **AI**, enable
+**Compare · original left / enhanced right** to show both treatments on the same
+live frame. Compare fabric, lettering or other stationary edges at moderate
+digital zoom. Both halves retain the selected color profile. The split and
+detail filter affect the viewfinder only.
+
+The spatial filter now samples a radius that grows with digital crop and limits
+edge corrections using neighboring luminance. High also blends more of the
+motion-checked neural residual into the live image. The updated GLES shaders
+passed host compilation and linking. Earlier device timings above describe
+the previous filter revision.

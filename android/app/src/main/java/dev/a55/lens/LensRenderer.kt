@@ -89,6 +89,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     private var locMatrix = 0
     private var locGain = 0
     private var locBasis = 0
+    private var locSplit = 0
     private var locFilter = 0
     private var locStepX = 0
     private var locStepY = 0
@@ -194,6 +195,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             uniform vec3 gain;
             uniform float detailWeight;
             uniform float filterStrength;
+            uniform float splitComparison;
             uniform vec2 stepX;
             uniform vec2 stepY;
             uniform vec2 videoTools;
@@ -204,17 +206,20 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             void main() {
                 vec3 rgb = texture2D(image,uv).rgb;
                 float y = dot(rgb,luma);
-                if (filterStrength > 0.0) {
+                bool enhanced = splitComparison < .5 || screen.x >= .5;
+                if (enhanced && filterStrength > 0.0) {
                     vec4 n = vec4(dot(texture2D(image,uv+stepX).rgb,luma),dot(texture2D(image,uv-stepX).rgb,luma),
                                    dot(texture2D(image,uv+stepY).rgb,luma),dot(texture2D(image,uv-stepY).rgb,luma));
                     vec4 d = n-y;
                     vec4 w = 1.0-smoothstep(vec4(.008),vec4(.050),abs(d));
                     float smooth = dot(d,w)/(1.0+dot(w,vec4(1.0)));
-                    float edge = clamp(-dot(d,vec4(.25)),-.024,.024);
-                    float contrast = smoothstep(.015,.065,abs(edge));
-                    rgb += filterStrength*(smooth*.35 + edge*(.12+.32*contrast));
+                    float edge = -dot(d,vec4(.25));
+                    float contrast = smoothstep(.004,.035,abs(edge));
+                    float correction = mix(smooth*.65,clamp(edge*.95,-.045,.045),contrast);
+                    float room = min(max(max(n.x,n.y),max(n.z,n.w))-y, y-min(min(n.x,n.y),min(n.z,n.w)));
+                    rgb += filterStrength*clamp(correction,-max(.006,room),max(.006,room));
                 }
-                if (detailWeight > 0.0) {
+                if (enhanced && detailWeight > 0.0) {
                     vec2 ai = texture2D(detailMap,screen).rg;
                     // Motion/AE changes should reveal the newer camera frame immediately.
                     float valid = 1.0-smoothstep(.018,.075,abs(y-ai.g));
@@ -248,6 +253,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         locMatrix = glGetUniformLocation(program,"sensor")
         locGain = glGetUniformLocation(program,"gain")
         locBasis = glGetUniformLocation(program,"basis")
+        locSplit = glGetUniformLocation(program,"splitComparison")
         locFilter = glGetUniformLocation(program,"filterStrength")
         locStepX = glGetUniformLocation(program,"stepX")
         locStepY = glGetUniformLocation(program,"stepY")
@@ -427,6 +433,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         glBindTexture(GL_TEXTURE_2D,detail)
         glActiveTexture(GL_TEXTURE0)
         glUniform1f(locDetailWeight, weight)
+        glUniform1f(locSplit,if (filter>0f && enhancement.splitComparison) 1f else 0f)
         glUniform1f(locFilter, filter)
         glUniform2f(locTools,if (monitor) (video?.zebra ?: 0)/100f else 0f,
             if (monitor && video?.falseColor == true) 1f else 0f)
@@ -448,8 +455,9 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         basis[0] = c*sx*rc+s*sy*rx; basis[1] = -s*sx*rc+c*sy*rx
         basis[2] = -c*sx*ry+s*sy*rc; basis[3] = s*sx*ry+c*sy*rc
         glUniformMatrix2fv(locBasis,1,false,basis,0)
-        glUniform2f(locStepX,(uv[0]*basis[0]+uv[4]*basis[1])/w,(uv[1]*basis[0]+uv[5]*basis[1])/w)
-        glUniform2f(locStepY,(uv[0]*basis[2]+uv[4]*basis[3])/h,(uv[1]*basis[2]+uv[5]*basis[3])/h)
+        val radius = if(filter>0f) sqrt(scale).coerceIn(1.25f,8f) else 1f
+        glUniform2f(locStepX,(uv[0]*basis[0]+uv[4]*basis[1])*radius/w,(uv[1]*basis[0]+uv[5]*basis[1])*radius/w)
+        glUniform2f(locStepY,(uv[0]*basis[2]+uv[4]*basis[3])*radius/h,(uv[1]*basis[2]+uv[5]*basis[3])*radius/h)
         glUniform3fv(locGain,1,rgb,0)
         glDrawArrays(GL_TRIANGLE_STRIP,0,4)
     }

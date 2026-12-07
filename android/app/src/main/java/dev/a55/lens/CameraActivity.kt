@@ -647,7 +647,7 @@ class CameraActivity : Activity() {
     }
     internal fun applyPreviewSettings() {
         val mode = PreviewMode.valueOf(prefs.getString("localPreview","OFF") ?: "OFF")
-        previewConfiguration = PreviewSettings(mode,prefs.getFloat("localPreviewZoom",5f),prefs.getFloat("localPreviewStrength",.65f))
+        previewConfiguration = PreviewSettings(mode,prefs.getFloat("localPreviewZoom",5f),prefs.getFloat("localPreviewStrength",.65f),splitComparison=prefs.getBoolean("localPreviewSplit",false))
         engine.setPreviewEnhancement(previewConfiguration)
         aiKey.setTextColor(if(mode==PreviewMode.OFF) Color.WHITE else GOLD)
         desktop.stopLive()

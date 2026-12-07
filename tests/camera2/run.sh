@@ -12,8 +12,8 @@ work=$(mktemp -d)
 src="$root/android/app/src/main/java/dev/a55/lens"
 cd "$work"
 "$bt/aapt2" link -I "$sdk" --manifest "$root/tests/camera2/AndroidManifest.xml" -A "$root/android/app/src/main/assets" -o base.apk
-"$cache/kotlinc/bin/kotlinc" -cp "$sdk:$cache/net/exif.jar" "$src"/{CameraRawDevelopment,RawCaptureBuffer,CameraEngine,LensInventory,LensRenderer,StillStore,ComputationalFrame,ComputationalCapture,ZoomPolicy,LocalPreview,VideoCapture}.kt \
-    "$root/tests/camera2/Probe.kt" -d probe.jar
+"$cache/kotlinc/bin/kotlinc" -cp "$sdk:$cache/net/exif.jar" "$src"/{FlashSafety,CameraRawDevelopment,RawCaptureBuffer,CameraEngine,LensInventory,LensRenderer,StillStore,ComputationalFrame,ComputationalCapture,ZoomPolicy,LocalPreview,VideoCapture}.kt \
+    "$root/shared/m43/src" "$root/tests/camera2/Probe.kt" -d probe.jar
 java -cp "$cache/r8.jar" com.android.tools.r8.D8 --min-api 31 --lib "$sdk" --output dex.zip \
     probe.jar "$cache/kotlinc/lib/kotlin-stdlib.jar" "$cache/net/exif.jar"
 unzip -o dex.zip classes.dex

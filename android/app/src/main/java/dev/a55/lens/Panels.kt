@@ -281,6 +281,9 @@ internal class Panels(private val a:CameraActivity) {
                 localPreview(back)
             }
         }
+        row(body,"Compare · original left / enhanced right",onOff(prefs.getBoolean("localPreviewSplit",false))){
+            toggle("localPreviewSplit",false);a.applyPreviewSettings();localPreview(back)
+        }
         section(body,"Strength")
         val slider = SeekBar(a).apply {
             max=80;progress=((prefs.getFloat("localPreviewStrength",.65f)-.2f)*100).roundToInt()
