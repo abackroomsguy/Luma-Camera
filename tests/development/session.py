@@ -16,7 +16,7 @@ from server import Store
 
 work = Path(sys.argv[1])
 serials = sorted(set(sys.argv[2:]))
-locks = {"59101FDCR000CT": "/tmp/luma-pixel-adb.lock", "RZCX90L84PH": "/tmp/a55-adb.lock"}
+locks = {"U8JFKR59FMIBRG5P": "/tmp/realme8-adb.lock", "59101FDCR000CT": "/tmp/luma-pixel-adb.lock", "RZCX90L84PH": "/tmp/a55-adb.lock"}
 if not serials or not set(serials).issubset(locks):
     sys.exit("Pass the serial(s) of the connected test phones.")
 state = work/"state"
