@@ -258,19 +258,18 @@ class CameraActivity : Activity() {
     private lateinit var pauseButton: TextView
     private val sensorManager by lazy { getSystemService(android.hardware.SensorManager::class.java) }
     private var orientationBeforeRecord = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    private var filteredRoll = 0f
     private val gravityListener = object : android.hardware.SensorEventListener {
+        private val rotation = FloatArray(9)
         override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
         override fun onSensorChanged(event: android.hardware.SensorEvent) {
-            val x = event.values[0]
-            val y = event.values[1]
-            if (hypot(x,y) < 3f) return
-            val angle = atan2(x,y)
-            val quarterTurn = (PI/2).toFloat()
-            val upright = (angle/quarterTurn).roundToInt()*quarterTurn
-            val correction = (upright-angle).coerceIn(-.21f,.21f)
-            filteredRoll += (correction-filteredRoll)*.15f
-            engine.setHorizon(filteredRoll)
+            if (event.sensor.type == android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR) {
+                android.hardware.SensorManager.getRotationMatrixFromVector(rotation,event.values)
+                engine.horizon.sample(event.timestamp,rotation[6],rotation[7])
+            } else {
+                val g = android.hardware.SensorManager.GRAVITY_EARTH
+                engine.horizon.sample(event.timestamp,event.values[0]/g,event.values[1]/g,
+                    event.sensor.type == android.hardware.Sensor.TYPE_ACCELEROMETER)
+            }
         }
     }
 
@@ -289,13 +288,18 @@ class CameraActivity : Activity() {
             if (requestedOrientation!=orientation) requestedOrientation=orientation
         }
         sensorManager.unregisterListener(gravityListener)
+        engine.horizon.reset()
         if (running && options?.horizon == true) {
-            val gravity = sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY)
-                ?: sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
-            if (gravity != null) sensorManager.registerListener(gravityListener,gravity,android.hardware.SensorManager.SENSOR_DELAY_GAME)
-        } else {
-            filteredRoll = 0f
-            engine.setHorizon(0f)
+            val registered = listOf(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR,
+                android.hardware.Sensor.TYPE_GRAVITY, android.hardware.Sensor.TYPE_ACCELEROMETER).any { type ->
+                val sensor = sensorManager.getDefaultSensor(type) ?: return@any false
+                sensorManager.registerListener(gravityListener,sensor,10_000)
+            }
+            if (!registered) {
+                prefs.edit().putBoolean("videoHorizon",false).apply()
+                engine.setVideoOptions(options.copy(horizon=false))
+                tell("Horizon lock unavailable on this device")
+            }
         }
     }
 

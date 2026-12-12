@@ -22,7 +22,7 @@ Enable **Capture metadata sidecars** to export JSON into `Download/A55 Lens`. Th
 
 ### Record video
 
-Select **Video** in the mode strip. Use the red shutter to start and stop, and **Pause** to pause or resume the same clip. **Tools** offers 720p or 1080p, 24 or 30 fps, microphone audio, adjustable zebras, false color, automatic horizon leveling, and a landscape orientation lock. Zebras and false color are exposure guides in the finder. Horizon leveling corrects up to about 12° of roll and crops the frame to cover the corners. The app records H.264 MP4 locally and makes the file available in MediaStore. **Play video** opens it in an installed video player. The Video mode runs without AI. Crossing 2× reopens the other physical lens and can leave a brief freeze in the clip.
+Select **Video** in the mode strip. Use the red shutter to start and stop, and **Pause** to pause or resume the same clip. **Tools** offers 720p or 1080p, 24 or 30 fps, microphone audio, adjustable zebras, false color, automatic horizon leveling, and a landscape orientation lock. Zebras and false color are exposure guides in the finder. Enable **Horizon lock** before recording to level the saved clip through a full 360° roll. The fixed crop narrows the view and reduces usable detail. Start in the desired orientation. When pointing straight up or down the last observable roll is held. The app records H.264 MP4 locally and makes the file available in MediaStore. **Play video** opens it in an installed video player. The Video mode runs without AI. Crossing 2× reopens the other physical lens and can leave a brief freeze in the clip.
 
 ## Run the desktop
 

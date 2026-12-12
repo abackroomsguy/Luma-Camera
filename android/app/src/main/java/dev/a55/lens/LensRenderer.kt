@@ -23,7 +23,7 @@ import luma.m43.M43Style
 import luma.m43.M43Transfer
 
 // One GL owner consumes the camera buffer once and draws the magnified view and its overview.
-internal class LensRenderer(target: SurfaceTexture, private val handler: Handler, assets: AssetManager, private val onFrame: () -> Unit) {
+internal class LensRenderer(target: SurfaceTexture, private val handler: Handler, assets: AssetManager, private val horizon:Horizon, private val onFrame: () -> Unit) {
     private val egl = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val config: EGLConfig
     private val context: android.opengl.EGLContext
@@ -117,7 +117,9 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
     private var m43LutUpload = ByteBuffer.allocateDirect(0)
     private var m43Closed = false
     var videoOptions: VideoOptions? = null
-    var horizonRoll = 0f
+    @Volatile var horizonRoll = 0f
+        private set
+    private var realtime = false
     private var recordingSurface = EGL14.EGL_NO_SURFACE
     private var encoderSize = Size(0,0)
     private var lastEncode = 0L
@@ -395,7 +397,8 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         outputW = w.coerceAtLeast(1); outputH = h.coerceAtLeast(1); display = displayDegrees
     }
 
-    fun connect(size:Size, sensorOrientation:Int):Surface {
+    fun connect(size:Size, sensorOrientation:Int, realtimeTimestamps:Boolean):Surface {
+        realtime = realtimeTimestamps
         disconnect()
         previousMean = lastMean
         gains = floatArrayOf(1f,1f,1f)
@@ -454,7 +457,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         val roll = if (video?.horizon == true) horizonRoll else 0f
         val rc = cos(roll); val rs = sin(roll)
         // Rotate in physical display coordinates and shrink the sampled rectangle to hide corners.
-        val inset = (abs(rc) + abs(rs)*max(viewAspect,1f/viewAspect)).coerceAtLeast(1f)
+        val inset = if (video?.horizon == true) Horizon.inset(aspect,viewAspect) else 1f
         val sx = min(1f,viewAspect/aspect)/(scale*inset)
         val sy = min(1f,aspect/viewAspect)/(scale*inset)
         val a = display * Math.PI / 180
@@ -509,6 +512,9 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         val mix = (1f-(now-gainedAt)/500f).coerceIn(0f,1f)
         for (i in displayGain.indices) displayGain[i] = 1f + mix * (gains[i] - 1f)
         val video = videoOptions
+        // Both preview and encoder must use exactly the same sample.
+        horizonRoll = if (video?.horizon == true)
+            horizon.correction(if (realtime) timestamp else Long.MAX_VALUE,display) else 0f
         val currentEnhancement = if (video != null) PreviewSettings() else enhancement
         val level = currentEnhancement.level(zoom)
         val allowSpatial = level != PreviewMode.OFF && thermal < android.os.PowerManager.THERMAL_STATUS_SEVERE

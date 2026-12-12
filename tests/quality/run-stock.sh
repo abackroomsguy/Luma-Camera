@@ -16,7 +16,7 @@ bt="$cache/android-15"
 sdk="$cache/android-35/android.jar"
 src="$root/android/app/src/main/java/dev/a55/lens"
 "$bt/aapt2" link -I "$sdk" --manifest "$tests/AndroidManifest.xml" -A "$root/android/app/src/main/assets" -o base.apk
-"$cache/kotlinc/bin/kotlinc" -cp "$sdk:$cache/net/exif.jar" "$src"/{CameraEngine,ComputationalFrame,ComputationalCapture,LensInventory,LensRenderer,StillStore,ZoomPolicy,LocalPreview,VideoCapture,RawCaptureBuffer,CameraRawDevelopment}.kt "$tests/Comparison.kt" -d camera.jar
+"$cache/kotlinc/bin/kotlinc" -cp "$sdk:$cache/net/exif.jar" "$src"/{CameraEngine,ComputationalFrame,ComputationalCapture,LensInventory,LensRenderer,Horizon,StillStore,ZoomPolicy,LocalPreview,VideoCapture,RawCaptureBuffer,CameraRawDevelopment}.kt "$tests/Comparison.kt" -d camera.jar
 java -cp "$cache/r8.jar" com.android.tools.r8.D8 --min-api 31 --lib "$sdk" --output . camera.jar "$cache/kotlinc/lib/kotlin-stdlib.jar" "$cache/net/exif.jar"
 zip -q -0 base.apk classes.dex
 "$bt/zipalign" -f 4 base.apk aligned.apk

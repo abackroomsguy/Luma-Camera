@@ -258,7 +258,7 @@ internal class Panels(private val a:CameraActivity) {
         row(body,"Landscape lock",onOff(options.landscape),if (editing) ({
             toggle("videoLandscape",false);a.updateVideoSettings();videoSettings(back)
         }) else null)
-        paragraph(body,"Zebras and false color appear in the finder only. Horizon lock levels small tilts with a changing crop.")
+        paragraph(body,"Zebras and false color appear in the finder only. Horizon lock uses a fixed tighter crop to keep recorded video level through a full 360° roll. Hold the phone upright or sideways when starting.")
     }
 
     fun localPreview(back:(()->Unit)?=null): LinearLayout = page("AI preview",back) { body ->

@@ -155,9 +155,7 @@ class CameraEngine(
         repeatPreview()
     }
 
-    internal fun setHorizon(roll: Float) {
-        updateRenderer { it.horizonRoll = roll }
-    }
+    internal val horizon = Horizon()
 
     internal fun beginVideo(options: VideoOptions, portrait: Boolean, started: (Boolean) -> Unit, saved: (Uri?) -> Unit) = post {
         val current = renderer
@@ -398,7 +396,7 @@ class CameraEngine(
             val thermal = thermalStatus
             lateinit var created: LensRenderer
             created = onRenderer {
-                LensRenderer(st, render, context.assets) {
+                LensRenderer(st, render, context.assets, horizon) {
                     renderedFrames.incrementAndGet()
                     if (firstFramePending.compareAndSet(true,false)) camera.post {
                         if (created === renderer && announce && session!=null) {
@@ -665,7 +663,8 @@ class CameraEngine(
     @Suppress("DEPRECATION")
     private fun configure(d:CameraDevice,l:Lens) {
         val current = checkNotNull(renderer)
-        val p = onRenderer { current.connect(l.preview!!,l.orientation) }
+        val p = onRenderer { current.connect(l.preview!!,l.orientation,
+            l.c.get(C.SENSOR_INFO_TIMESTAMP_SOURCE)==C.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) }
         surface=p
         val size=l.jpeg!!
         val jpg=ImageReader.newInstance(size.width,size.height,ImageFormat.JPEG,3)
@@ -833,8 +832,16 @@ class CameraEngine(
         val nativeAspect=if (pinned && stream != null) stream.width.toFloat()/stream.height else a.width().toFloat()/a.height()
         val aspect=if (rotated) 1f/nativeAspect else nativeAspect
         val viewAspect=width.toFloat()/height.coerceAtLeast(1)
-        val u=(x.coerceIn(0f,1f)-0.5f)*min(1f,viewAspect/aspect)/z
-        val v=(y.coerceIn(0f,1f)-0.5f)*min(1f,aspect/viewAspect)/z
+        val locked=videoOptions?.horizon==true
+        val roll=if(locked) renderer?.horizonRoll ?: 0f else 0f
+        val inset=if(locked && stream!=null) {
+            val ratio=stream.width.toFloat()/stream.height
+            Horizon.inset(if(rotated) 1f/ratio else ratio,viewAspect)
+        } else 1f
+        val dx=x.coerceIn(0f,1f)-0.5f
+        val dy=y.coerceIn(0f,1f)-0.5f
+        val u=(dx*cos(roll)+dy*sin(roll)/viewAspect)*min(1f,viewAspect/aspect)/(z*inset)
+        val v=(dy*cos(roll)-dx*sin(roll)*viewAspect)*min(1f,aspect/viewAspect)/(z*inset)
         val (sensorU,sensorV)=when(angle) { 90 -> v to -u; 180 -> -u to -v; 270 -> -v to u; else -> u to v }
         val widthFraction=if (pinned) l.previewWidthFraction else 1f
         val heightFraction=if (pinned) l.previewHeightFraction else 1f
