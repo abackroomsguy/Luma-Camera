@@ -9,7 +9,18 @@ internal class Horizon {
     private var head = 0
     private var count = 0
 
-    @Synchronized fun reset() { count = 0 }
+    @Volatile private var midpointNs = 0L
+
+    @Synchronized fun reset() { count = 0; midpointNs = 0L }
+
+    // Camera2 timestamps mark exposure start of the first row. Estimate the
+    // middle row's exposure midpoint from the latest completed capture.
+    fun timing(exposure:Long, skew:Long) {
+        midpointNs = (exposure.coerceIn(0L,50_000_000L)+skew.coerceIn(0L,50_000_000L))/2
+    }
+
+    fun frameCorrection(timestamp:Long, displayDegrees:Int, realtime:Boolean) =
+        correction(if(realtime) timestamp+midpointNs else Long.MAX_VALUE,displayDegrees)
 
     @Synchronized fun sample(time:Long, x:Float, y:Float, accelerometer:Boolean=false) {
         // Looking straight up or down gives no observable horizon. Hold the last good roll.
@@ -53,5 +64,38 @@ internal class Horizon {
         fun inset(sourceAspect:Float, viewAspect:Float):Float =
             1.002f * hypot(viewAspect,1f) / min(1f,sourceAspect) *
                 min(1f,sourceAspect/viewAspect)
+    }
+}
+
+/** Shutter priority. Seed exposure from Camera2 AE, then meter ungraded RGB. */
+internal class HorizonExposure(
+    denominator:Int,
+    private val isoRange:IntRange,
+    private val timeRange:LongRange,
+    initialNs:Long,
+    initialIso:Int
+) {
+    private val cap = (1_000_000_000L/denominator).coerceIn(timeRange)
+    var ns = cap
+        private set
+    var iso = isoRange.first
+        private set
+
+    init { expose(initialNs.toDouble()*initialIso) }
+
+    private fun expose(product:Double) {
+        // At minimum ISO use an even shorter exposure to protect bright scenes.
+        ns = (product/isoRange.first).roundToLong().coerceIn(timeRange.first,cap)
+        iso = (product/ns).roundToInt().coerceIn(isoRange)
+    }
+
+    fun adjust(luma:Float, ev:Float):Boolean {
+        if (!luma.isFinite() || luma<0f) return false
+        val error = (2.1*log2(105.0/max(4.0,luma.toDouble()))+ev).coerceIn(-2.0,2.0)
+        if (abs(error)<.16) return false
+        val beforeNs=ns
+        val beforeIso=iso
+        expose(ns.toDouble()*iso*2.0.pow(error*.55))
+        return beforeNs!=ns || beforeIso!=iso
     }
 }

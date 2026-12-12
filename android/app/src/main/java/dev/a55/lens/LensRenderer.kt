@@ -81,6 +81,10 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         private set
     private var frames = 0
     private var lastThumb = 0L
+    @Volatile var meterLuma = -1f
+        private set
+    @Volatile var meterSequence = 0L
+        private set
     private var lastMean: FloatArray? = null
     private var previousMean: FloatArray? = null
     private var gainedAt = 0L
@@ -488,6 +492,8 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             glReadPixels(0,0,8,8,GL_RGBA,GL_UNSIGNED_BYTE,meanPixel)
             val avg = scratch.apply { fill(0f) }
             for (p in 0 until 64) for (ch in 0..2) avg[ch] += (meanPixel.get(p*4+ch).toInt() and 255)/64f
+            meterLuma = .299f*avg[0]+.587f*avg[1]+.114f*avg[2]
+            meterSequence++
             previousMean?.let { old ->
                 gains = FloatArray(3) { (old[it]/max(8f,avg[it])).coerceIn(0.72f,1.4f) }
                 previousMean = null; gainedAt = now
@@ -514,7 +520,7 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
         val video = videoOptions
         // Both preview and encoder must use exactly the same sample.
         horizonRoll = if (video?.horizon == true)
-            horizon.correction(if (realtime) timestamp else Long.MAX_VALUE,display) else 0f
+            horizon.frameCorrection(timestamp,display,realtime) else 0f
         val currentEnhancement = if (video != null) PreviewSettings() else enhancement
         val level = currentEnhancement.level(zoom)
         val allowSpatial = level != PreviewMode.OFF && thermal < android.os.PowerManager.THERMAL_STATUS_SEVERE
@@ -535,7 +541,12 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
             onFrame()
         }
         if (video != null && !recordingPaused && recordingSurface != EGL14.EGL_NO_SURFACE) {
-            val tick = System.nanoTime()
+            // SurfaceTexture delivery jitters with UI and GPU load. Keep the
+            // original sensor cadence in MediaRecorder's monotonic clock domain.
+            val nowNs = System.nanoTime()
+            val sensorTick = timestamp + (nowNs-SystemClock.elapsedRealtimeNanos())
+            val tick = if (video.horizon && realtime && nowNs-sensorTick in 0L..300_000_000L)
+                sensorTick else nowNs
             val spacing = 1_000_000_000L/video.fps
             if (lastEncode==0L || tick-lastEncode>=spacing*85/100) {
                 if (EGL14.eglMakeCurrent(egl,recordingSurface,recordingSurface,context)) {

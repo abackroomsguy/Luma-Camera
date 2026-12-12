@@ -1,0 +1,25 @@
+START
+id=2 AE=[0, 1] exposure=false iso=false manualKeys=false scenes=[1] fps=[[15, 15], [15, 20], [20, 20], [24, 24], [8, 30], [10, 30], [15, 30], [30, 30]] clock=1
+2 normal ns=20000000 iso=345 fps=30.000710454324448
+2 record ns=20000000 iso=345 fps=30.000730967810032
+2 manual125 ns=8000000 iso=800 fps=30.000634325912028
+2 manual250 ns=4000000 iso=800 fps=30.000810059372615
+2 manual500 ns=2000000 iso=800 fps=30.000484845335706
+2 auto ns=20000000 iso=337 fps=30.00062401297947
+id=0 AE=[0, 1, 2, 3] exposure=false iso=false manualKeys=false scenes=[1] fps=[[15, 15], [15, 20], [20, 20], [24, 24], [8, 30], [10, 30], [15, 30], [30, 30]] clock=1
+0 normal ns=30000000 iso=253 fps=29.994559099458954
+0 record ns=30000000 iso=252 fps=29.99417985435561
+0 manual125 ns=8000000 iso=800 fps=29.994291149072733
+0 manual250 ns=4000000 iso=800 fps=29.994002661675296
+0 manual500 ns=2000000 iso=800 fps=29.994091951230523
+0 auto ns=30000000 iso=218 fps=29.993093377913766
+DONE
+START
+Ultrawide · ID 2
+Preview 30 fps · measured ISO 2500 · exposure 4000000 ns
+id=2 frames=88 fps=30.000579321531728 p50us=33333 p95us=33344 maxUs=33511
+Switching lenses
+Main · ID 0
+Preview 30 fps · measured ISO 3200 · exposure 4000000 ns
+id=0 frames=87 fps=29.99418949770893 p50us=33344 p95us=33355 maxUs=33367
+DONE

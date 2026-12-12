@@ -276,7 +276,7 @@ class CameraActivity : Activity() {
     internal fun videoOptions() = VideoOptions(
         prefs.getInt("videoResolution",1080), prefs.getInt("videoFps",30), prefs.getBoolean("videoMic",true),
         prefs.getInt("videoZebra",0), prefs.getBoolean("videoFalseColor",false),prefs.getBoolean("videoHorizon",false),
-        prefs.getBoolean("videoLandscape",false)
+        prefs.getBoolean("videoLandscape",false),prefs.getInt("horizonShutter",250)
     )
 
     internal fun updateVideoSettings() {

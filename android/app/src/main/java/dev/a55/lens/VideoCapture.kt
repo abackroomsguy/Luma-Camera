@@ -18,7 +18,8 @@ internal data class VideoOptions(
     val zebra: Int = 0,
     val falseColor: Boolean = false,
     val horizon: Boolean = false,
-    val landscape: Boolean = false
+    val landscape: Boolean = false,
+    val shutterDenominator: Int = 250
 )
 
 internal class VideoCapture private constructor(

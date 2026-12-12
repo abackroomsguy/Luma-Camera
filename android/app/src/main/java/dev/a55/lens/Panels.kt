@@ -255,6 +255,19 @@ internal class Panels(private val a:CameraActivity) {
         row(body,"Horizon lock",onOff(options.horizon)){
             toggle("videoHorizon",false);a.updateVideoSettings();videoSettings(back)
         }
+        if (options.horizon && a.engine.supportsHorizonShutter()) {
+            val speeds=listOf(0,125,250,500)
+            val labels=speeds.map { if(it==0) "Auto" else "1/$it s" }
+            val index=speeds.indexOf(options.shutterDenominator).coerceAtLeast(0)
+            row(body,"Horizon shutter",labels[index]) {
+                choice("Longest exposure",labels,index,{videoSettings(back)}) { selected ->
+                    prefs.edit().putInt("horizonShutter",speeds[selected]).apply()
+                    a.updateVideoSettings()
+                    videoSettings(back)
+                }
+            }
+            paragraph(body,"ISO adjusts automatically. Try 1/500 s in sunlight, 1/250 s for action or 1/125 s indoors. Use Auto in low light or if lights flicker.")
+        }
         row(body,"Landscape lock",onOff(options.landscape),if (editing) ({
             toggle("videoLandscape",false);a.updateVideoSettings();videoSettings(back)
         }) else null)

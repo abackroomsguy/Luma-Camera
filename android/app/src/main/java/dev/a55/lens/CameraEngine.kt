@@ -150,12 +150,73 @@ class CameraEngine(
     private var clipSaved: ((Uri?) -> Unit)? = null
 
     internal fun setVideoOptions(value: VideoOptions?) = post {
+        if (videoOptions?.horizon != value?.horizon ||
+            videoOptions?.shutterDenominator != value?.shutterDenominator) resetShutter()
         videoOptions = value
         updateRenderer { it.videoOptions=value; it.resetEnhancement() }
         repeatPreview()
     }
 
     internal val horizon = Horizon()
+    private var priority:HorizonExposure? = null
+    private var autoFrames = 0
+    private var mismatch = 0
+    private var rejected = false
+    private var lastMeter = 0L
+
+    private fun resetShutter() {
+        priority=null
+        autoFrames=0
+        mismatch=0
+        rejected=false
+        horizon.timing(0,0)
+    }
+
+    internal fun supportsHorizonShutter():Boolean = selected()?.let(::supportsShutter) == true
+
+    private fun supportsShutter(l:Lens):Boolean {
+        // A55 omits the manual capability and request keys. Both rear IDs were
+        // verified with actual SENSOR_EXPOSURE_TIME and SENSOR_SENSITIVITY results.
+        val verified = android.os.Build.MODEL=="SM-A556B" && (l.id=="0" || l.id=="2")
+        return (l.manual || verified) && inventory?.isPinned(l)!=true &&
+            R.CONTROL_AE_MODE_OFF in (l.c.get(C.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf()) &&
+            l.c.get(C.SENSOR_INFO_SENSITIVITY_RANGE)!=null && l.c.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE)!=null
+    }
+
+    private fun rejectShutter() {
+        rejected=true
+        priority=null
+        status("Fast shutter unavailable · using auto exposure")
+        repeatPreview()
+    }
+
+    private fun meterShutter(r:R) {
+        val options=videoOptions ?: return
+        val l=lens ?: return
+        if (!options.horizon || rejected || options.shutterDenominator<=0 || series!=null) return
+        val state=priority
+        if (state==null) {
+            if (r.get(R.CONTROL_AE_MODE)!=R.CONTROL_AE_MODE_ON || ++autoFrames<8) return
+            val ns=shutterNs ?: return
+            val gain=sensitivity ?: return
+            if (!supportsShutter(l)) { rejected=true; return }
+            val ir=l.c.get(C.SENSOR_INFO_SENSITIVITY_RANGE) ?: return
+            val tr=l.c.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: return
+            priority=HorizonExposure(options.shutterDenominator,ir.lower..ir.upper,tr.lower..tr.upper,ns,gain)
+            lastMeter=renderer?.meterSequence ?: 0L
+            repeatPreview()
+        } else if (r.tag===state) {
+            val expected=r.get(R.SENSOR_EXPOSURE_TIME) ?: return
+            val measured=shutterNs ?: 0L
+            mismatch=if(abs(expected-measured)>max(100_000L,expected/8)) mismatch+1 else 0
+            if (mismatch>=8) { rejectShutter(); return }
+            val gl=renderer ?: return
+            if (focusLocked || lastMeter==gl.meterSequence || expected!=state.ns ||
+                r.get(R.SENSOR_SENSITIVITY)!=state.iso) return
+            lastMeter=gl.meterSequence
+            if(state.adjust(gl.meterLuma,ev*exposureStep())) repeatPreview()
+        }
+    }
 
     internal fun beginVideo(options: VideoOptions, portrait: Boolean, started: (Boolean) -> Unit, saved: (Uri?) -> Unit) = post {
         val current = renderer
@@ -567,6 +628,7 @@ class CameraEngine(
 
     private fun prepareLens(l: Lens) {
         lens=l
+        resetShutter()
         focusArea=null; focusLocked=false; allowRaw=true
         nativeFirst=0; repeats=0; nativeFps=0f
         sourceWindow=0; sourceFrameCount=0; renderedFrames.set(0); previewDrops=0
@@ -771,6 +833,9 @@ class CameraEngine(
             if (s!==session) return
             shutterNs=result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             sensitivity=result.get(CaptureResult.SENSOR_SENSITIVITY)
+            if(videoOptions?.horizon==true) horizon.timing(shutterNs ?: 0L,
+                result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L)
+            meterShutter(r)
             val selected=lens
             if (selected!=null && announce && inventory?.isPinned(selected)==true) {
                 val physical=result.physicalCameraTotalResults[selected.id]
@@ -792,8 +857,16 @@ class CameraEngine(
     private fun repeatPreview(trigger:Boolean=false) {
         val d=device ?: return; val s=session ?: return; val l=lens ?: return
         try {
-            val b=request(d,CameraDevice.TEMPLATE_PREVIEW,l)
+            val b=request(d,if(priority!=null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW,l)
             b.addTarget(surface!!); controls(b,l,allowTorch=true)
+            priority?.let { state ->
+                b.setTag(state)
+                b.set(R.CONTROL_AE_MODE,R.CONTROL_AE_MODE_OFF)
+                if (l.c.get(C.CONTROL_AE_LOCK_AVAILABLE)==true) b.set(R.CONTROL_AE_LOCK,false)
+                b.set(R.SENSOR_EXPOSURE_TIME,state.ns)
+                b.set(R.SENSOR_SENSITIVITY,state.iso)
+                b.set(R.SENSOR_FRAME_DURATION,1_000_000_000L/(videoOptions?.fps ?: 30))
+            }
             val fast = l.previewFps
             val desiredFps = videoOptions?.fps ?: fast?.upper
             val fixed = desiredFps?.let { android.util.Range(it,it) }
@@ -814,6 +887,7 @@ class CameraEngine(
             }
             s.setRepeatingRequest(b.build(),meter,camera)
         } catch(e:Exception) {
+            if (priority!=null && !torch) { rejectShutter(); return }
             // In particular, never leave the old TORCH request running when an
             // OFF request could not be submitted. Camera closure is the fallback.
             failed("Preview control: ${e.message}")
