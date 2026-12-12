@@ -1,0 +1,12 @@
+Handoff to Main · ID 0 elapsedMs=1190
+Handoff to Ultrawide · ID 2 elapsedMs=1135
+PASS acquisition, cancellation, fallback, backward routing and one terminal callback for unavailable/busy/interrupted requests
+  22 mm equiv.  ·  1× · Ultrawide  observed after 4 ms
+  44 mm equiv.  ·  1.98× · Ultrawide  observed after 3 ms
+  45 mm equiv.  ·  2× · Main  observed after 1264 ms
+  44 mm equiv.  ·  1.98× · Ultrawide  observed after 714 ms
+  45 mm equiv.  ·  2× · Main  observed after 1209 ms
+  2241 mm equiv.  ·  100× · Main  observed after 3 ms
+  13 mm equiv.  ·  0.6× · Ultrawide  observed after 317 ms
+PASS hold, bounds, bidirectional switching, pinch+wheel, reversal, rapid gestures, min/max and idle.
+UI frames=428 overDeadline=11 (2.6%) callbacksDropped=0 p50=7.57 ms p95=14.74 ms peakSampledPss=183788 KiB

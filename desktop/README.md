@@ -135,3 +135,17 @@ OMP_NUM_THREADS=6 desktop/.venv/bin/python desktop/benchmark_raw.py --out /tmp/r
 ```
 
 [Measured chart results](../docs/evidence/raw-chart.json) · [Matched demosaic crops](../docs/evidence/raw-chart-comparison.png) · [LibRaw processing controls](https://letmaik.github.io/rawpy/api/rawpy.Params.html) · [DNG specification](https://helpx.adobe.com/camera-raw/digital-negative.html)
+
+## A55 Zoom studio
+
+Install the updated requirements, existing SwinIR weights and run `desktop/.venv/bin/python desktop/download-zoom-model.py` from the repository root. Start the server on loopback for USB and use a one-use pairing QR. Use a free port and leave the first command running in another terminal if the service is not already active.
+
+```sh
+desktop/start.sh serve --host 127.0.0.1 --port 18743
+flock -o /tmp/a55-adb.lock adb -s RZCX90L84PH reverse --no-rebind tcp:18743 tcp:18743
+desktop/start.sh pair-qr --address 127.0.0.1:18743
+```
+
+Recreate the reverse tunnel after a USB reconnect. In Settings → Paired desktop, scan the QR. For a Luma main-camera zoom photo in recent shots choose Enhance → Zoom studio → Describe subject. This uploads the first uncropped original over authenticated TLS. SmolVLM examines the full main frame, half the recorded digital crop factor (minimum 1×), and the chosen crop from that exposure. At very high zoom these can contain very few real pixels. The caption may be wrong. Correct it or add context before choosing Restore with SwinIR. This sends the original frame set and note to the paired server. Explicit style words and recognized subjects select a grade. For unresolved notes the model can choose from supported profiles. The note guides grading, without text-to-image synthesis. SwinIR can infer detail. Use Hold for original to compare.
+
+Run `TEST_GUIDED=1 tests/development/run.sh RZCX90L84PH` to exercise a generated chart on an isolated client and server. In desktop/ run `LUMA_GPU_TEST=1 .venv/bin/python -m unittest test_zoom_guide test_server test_signature test_raw` for the GPU and regression suite.

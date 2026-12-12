@@ -389,7 +389,7 @@ class CameraActivity : Activity() {
         root.addView(finder)
         texture=TextureView(this);finder.addView(texture)
         liveImage=imageLayer();finder.addView(liveImage)
-        stillOverlay=imageLayer().apply { setBackgroundColor(0x63000000) };finder.addView(stillOverlay)
+        stillOverlay=imageLayer().apply { setBackgroundColor(0x34000000) };finder.addView(stillOverlay)
         marks=FinderOverlay(this).apply { contentDescription="Camera viewfinder" };finder.addView(marks)
         navBox=FrameLayout(this).apply { background=shape(0x99000000.toInt(),4,0x88ffffff.toInt());setPadding(dp(2),dp(2),dp(2),dp(2));visibility=View.GONE }
         nav=ImageView(this).apply { scaleType=ImageView.ScaleType.FIT_CENTER }
@@ -452,9 +452,9 @@ class CameraActivity : Activity() {
         }
         top(aiKey)
         top(icon("Settings"){panels.settings()})
-        presets=LinearLayout(this).apply {gravity=Gravity.CENTER;background=shape(0x90101113.toInt(),24)}
+        presets=LinearLayout(this).apply {gravity=Gravity.CENTER;background=shape(0xaf111216.toInt(),24)}
         root.addView(presets)
-        presetHighlight = shape(0xb6454546.toInt(),20)
+        presetHighlight = shape(0xff343437.toInt(),20)
         wheelPanel=FrameLayout(this).apply { visibility=View.GONE }
         wheelReadout=label("",15,GOLD).apply {
             contentDescription="Zoom framing"
@@ -547,7 +547,7 @@ class CameraActivity : Activity() {
         val pauseY=if (landscape) controlsY+dp(45) else controlsY-dp(18)
         place(pauseButton,pauseX,pauseY,dp(62),dp(36))
         val stripY=fy+fh-dp(if(landscape)90 else 54)
-        val stripWidth=min(fw-dp(20),dp(245))
+        val stripWidth=min(fw-dp(20),dp(270))
         place(presets,fx+(fw-stripWidth)/2,stripY,stripWidth,dp(38))
         place(readout,fx,stripY-dp(25),fw,dp(20))
         place(pro,fx+(fw-min(fw,dp(260)))/2,stripY-dp(69),min(fw,dp(260)),dp(36))
@@ -558,11 +558,19 @@ class CameraActivity : Activity() {
         navLp.width=dp(if(landscape)100 else 78);navLp.height=dp(if(landscape)75 else 104);navLp.topMargin=dp(if(landscape)48 else 12);navBox.layoutParams=navLp
     }
     private fun installGestures(){
+        var lastRequest=zoom
         pinch=ZoomGesture(
             { x,y -> modal==null && (contains(dial,x,y) || (contains(marks,x,y) &&
                 !contains(presets,x,y) && !contains(pro,x,y) && !contains(toolbar,x,y))) },
             { x,y -> contains(dial,x,y) },
-            { trackWheel(true) }, { changeZoom(zoom*it,false) }, { dial.dragBy(it) }, { trackWheel(false) }
+            { lastRequest=zoom; trackWheel(true) },
+            { factor, finalSample ->
+                // Undo resampling against the uncapped MOVE so releasing at 100×
+                // cannot pull the wheel back below the limit.
+                lastRequest=(if(finalSample) lastRequest else zoom)*factor
+                changeZoom(lastRequest,false)
+            },
+            { dial.dragBy(it); lastRequest=zoom }, { trackWheel(false) }
         )
         var sx=0f;var sy=0f;var startEv=0;var multi=false;var held=false
         val hold=Runnable {
@@ -638,7 +646,18 @@ class CameraActivity : Activity() {
         configureAcquisition()
         carousel.removeAllViews()
         for((i,m) in modes.withIndex()){
-            val item=label(m,15,if(m==mode) GOLD else 0xffd0d0d0.toInt())
+            val item=label(m,14,if(m==mode) GOLD else 0xffdedee0.toInt())
+            item.letterSpacing=.035f
+            if(m==mode) {
+                val marker=android.graphics.drawable.GradientDrawable().apply {
+                    shape=android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(GOLD)
+                    setSize(dp(4),dp(4))
+                }
+                item.setCompoundDrawablesWithIntrinsicBounds(null,null,null,marker)
+                item.compoundDrawablePadding=dp(3)
+                item.setPadding(0,dp(7),0,0)
+            }
             item.typeface=Typeface.create(if(m==mode)"sans-serif-medium" else "sans-serif",0)
             item.setOnClickListener{selectMode(i)}
             carousel.addView(item,LinearLayout.LayoutParams(dp(70),-1))
@@ -718,7 +737,14 @@ class CameraActivity : Activity() {
         zoomSettled=settle
         if(!zoomRequestPending) { zoomRequestPending=true;root.postOnAnimation(submitZoom) }
     }
-    private val fade=Runnable { stillOverlay.animate().alpha(0f).setDuration(180).withEndAction{stillOverlay.visibility=View.GONE;stillOverlay.setImageDrawable(null)}.start() }
+    private val fade=Runnable {
+        texture.setRenderEffect(null)
+        texture.animate().cancel()
+        texture.animate().scaleX(1f).scaleY(1f).setDuration(95).start()
+        stillOverlay.animate().alpha(0f).setDuration(85).withEndAction {
+            stillOverlay.visibility=View.GONE
+        }.start()
+    }
     private fun trackWheel(down:Boolean) {
         touchingZoom=down
         if (down) toggleWheel(true) else {
@@ -751,6 +777,10 @@ class CameraActivity : Activity() {
             desktop.stopLive()
             liveImage.visibility = View.GONE; liveTag.visibility = View.GONE
             stillOverlay.animate().cancel()
+            texture.animate().cancel()
+            texture.setRenderEffect(RenderEffect.createBlurEffect(dp(4).toFloat(),dp(4).toFloat(),Shader.TileMode.CLAMP))
+            val scale=if(zoom>=2f) 1.07f else 1.035f
+            texture.animate().scaleX(scale).scaleY(scale).setDuration(520).start()
             stillOverlay.alpha = 1f
             stillOverlay.visibility = View.VISIBLE
             ui.removeCallbacks(fade);ui.postDelayed(fade,1200)
@@ -764,7 +794,7 @@ class CameraActivity : Activity() {
             displayedPhysicalId=physical
             showLensFeedback=false
             lensStatus=s;ready=true
-            if(stillOverlay.visibility==View.VISIBLE){ui.removeCallbacks(fade);ui.postDelayed(fade,100)}
+            if(stillOverlay.visibility==View.VISIBLE){ui.removeCallbacks(fade);fade.run()}
             if(!engine.hasFlash()){torch=false;torchKey.active=false;engine.setTorch(false)}
             refreshZoom()
         }else tell(s)
@@ -966,6 +996,12 @@ class CameraActivity : Activity() {
     }
     override fun onSaveInstanceState(out:Bundle){super.onSaveInstanceState(out);out.putFloat("zoom",zoom);out.putString("mode",mode)}
     override fun onPause(){
+        ui.removeCallbacks(fade)
+        texture.animate().cancel()
+        texture.setRenderEffect(null)
+        texture.scaleX=1f
+        texture.scaleY=1f
+        stillOverlay.visibility=View.GONE
         pinch.reset()
         touchingZoom=false
         showWheel=false

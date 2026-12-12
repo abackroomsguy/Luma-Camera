@@ -266,13 +266,15 @@ class Restorer:
                 src = np.clip(est,0,255).astype(np.uint8)
             restored = self.neural(src, chosen, mark, size)
             original = cv2.resize(src,(restored.shape[1],restored.shape[0]),interpolation=cv2.INTER_CUBIC)
-            factor = .32 if mode == "NATURAL" else .85
+            factor = {"NATURAL":.32, "GUIDED":.62}.get(mode,.85)
             src = cv2.addWeighted(original, 1-factor, restored, factor, 0)
             src = cv2.addWeighted(src, 1.15, cv2.GaussianBlur(src,(0,0),.9), -.15, 0)
             if color:
                 mean = np.array(cv2.mean(src)[:3])
                 gain = np.clip(mean.mean()/np.maximum(mean, 1), .92, 1.08)
                 src = cv2.transform(src, np.diag(gain).astype(np.float32))
+        if mode == "GUIDED":
+            src, grading = grade(src,style,strength,mark=lambda p,d: mark(91+p*.02,d),models=self.models)
         mark(94, "Encoding")
         final = cv2.resize(src, size, interpolation=cv2.INTER_CUBIC)
         metadata = {"mode": mode, "model": chosen, "generative": chosen == "realesrgan",

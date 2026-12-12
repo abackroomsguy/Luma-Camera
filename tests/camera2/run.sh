@@ -35,7 +35,7 @@ if [[ ${1:-} == --benchmark ]]; then
     adb -s "$serial" shell am start -S -W -n dev.a55.probe/.Probe --ez benchmark true --ez fixed "${2:-false}"
     pid=$(adb -s "$serial" shell pidof dev.a55.probe | tr -d '\r')
     for pass in $(seq 1 36); do
-        adb -s "$serial" logcat -d --pid="$pid" -s A55Preview:I A55Probe:I > device.log
+        adb -s "$serial" exec-out run-as dev.a55.probe cat files/preview-benchmark.txt > device.log || true
         if grep -q 'BENCH_DONE' device.log; then
             cat device.log
             echo "Benchmark log saved in $work/device.log"

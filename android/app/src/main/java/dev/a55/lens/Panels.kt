@@ -444,16 +444,17 @@ internal class Panels(private val a:CameraActivity) {
         val values=listOf<Float?>(null,0f,.5f,1f,2f,4f,max).distinct().filter{it==null || it<=max}
         choice("Focus distance",values.map{if(it==null)"Autofocus" else if(it==0f)"Infinity" else "%.2f m".format(1/it)},values.indexOf(a.focusDistance),null){i->a.focusDistance=values[i];a.engine.setFocusDistance(values[i]);a.dismissPanel()}
     }
-    private fun enhanceExisting(uri:Uri, filename:String) {
+    private fun enhanceExisting(uri:Uri, filename:String, guided:Boolean=false) {
         if(!a.desktop.paired){pairing();return}
         val mode = prefs.getString("enhance","OFF") ?: "OFF"
-        if(mode=="OFF"){enhancement();return}
+        if(!guided && mode=="OFF"){enhancement();return}
         val capture = Regex("""^(Lens-[0-9]+-[a-zA-Z0-9]+)-""").find(filename)?.groupValues?.get(1) ?: return
         val model = prefs.getString("model","auto") ?: "auto"
+        val startingPanel=a.modal
         val source=prefs.getString("compare:$uri",null)?.let(Uri::parse) ?: uri
         Thread {
             val result = runCatching {
-                val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val collection = android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 val resolver = a.contentResolver
                 val originals = mutableListOf<Uri>()
                 resolver.query(collection,arrayOf("_id"), "_display_name LIKE ? AND relative_path=?",
@@ -470,15 +471,80 @@ internal class Panels(private val a:CameraActivity) {
                                 ?.groupValues?.get(1)?.toFloat() ?: if(source in originals) 1f else error("Capture has no recorded zoom ratio")
                     }
                 } else 1f
+                if(guided) {
+                    val description=resolver.openInputStream(source)!!.use {
+                        androidx.exifinterface.media.ExifInterface(it).getAttribute("ImageDescription").orEmpty()
+                    }
+                    check(description.startsWith("Camera2 ID 0;") && crop>1f) {
+                        "Select a main-camera zoom photo taken at 2× or above"
+                    }
+                }
                 originals to crop
             }
             a.runOnUiThread {
-                if(!a.isDestroyed) result.onSuccess { (frames,crop) ->
+                if(!a.isDestroyed && a.modal===startingPanel) result.onSuccess { (frames,crop) ->
+                    if(guided) {
+                        zoomGuide(frames,crop,capture.removePrefix("Lens-"),source)
+                        return@onSuccess
+                    }
                     a.desktop.enqueue(frames,crop,mode,if(mode=="SIGNATURE") "auto" else model,
                         prefs.getString("developStyle","signature") ?: "signature",prefs.getInt("developStrength",65),capture.removePrefix("Lens-"),source);a.dismissPanel();a.tell("Queued ${frames.size} original frame(s)")
                 }.onFailure { Toast.makeText(a,it.message ?: "Cannot read capture",Toast.LENGTH_SHORT).show() }
             }
         }.start()
+    }
+
+    private fun zoomGuide(frames:List<Uri>,crop:Float,capture:String,source:Uri) {
+        page("Zoom studio") { body ->
+            section(body,"MAIN CAMERA   /   HALF ZOOM   /   FULL ZOOM")
+            paragraph(body,"Send the uncropped original to your paired computer. The vision model examines three crops of the same moment.")
+            val analyze=row(body,"Describe subject","›")
+            val button=analyze.parent as View
+            button.setOnClickListener {
+                button.isEnabled=false
+                analyze.text="Analyzing…"
+                a.desktop.describeZoom(frames.first(),crop) { result ->
+                    if(!button.isAttachedToWindow)return@describeZoom
+                    result.onFailure {
+                        button.isEnabled=true
+                        analyze.text="Retry"
+                        Toast.makeText(a,it.message ?: "Desktop unavailable",Toast.LENGTH_LONG).show()
+                    }.onSuccess { caption ->
+                        page("Zoom studio") { panel ->
+                            section(panel,"AI DESCRIPTION")
+                            paragraph(panel,caption)
+                            section(panel,"What did you photograph?")
+                            val context=field(panel,"Correct the subject or add a style")
+                            context.filters=arrayOf(android.text.InputFilter.LengthFilter(320))
+                            paragraph(panel,"Your note goes to your paired desktop with the original frames. Try “aircraft at sunset” or “natural skin tones”.")
+                            val selected=row(panel,"Suggested profile","")
+                            fun profile():String {
+                                val words=context.text.toString().ifBlank { caption }.lowercase().split(Regex("[^a-z0-9]+"))
+                                return when {
+                                    words.any { it in listOf("natural","authentic","neutral") } -> "authentic"
+                                    words.any { it in listOf("cinematic","vivid","film","portrait","night") } ->
+                                        words.first { it in listOf("cinematic","vivid","film","portrait","night") }
+                                    words.any { it in listOf("aircraft","plane","airplane","jet","boeing","airbus","helicopter","aviation","airliner") } -> "aviation"
+                                    words.any { it in listOf("moon","stars","dark","skyline") } -> "night"
+                                    words.any { it in listOf("person","face","people","man","woman") } -> "portrait"
+                                    else -> "signature"
+                                }
+                            }
+                            selected.text=profile()
+                            context.addTextChangedListener(object:android.text.TextWatcher {
+                                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+                                override fun afterTextChanged(s:android.text.Editable?) { selected.text=profile() }
+                                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {}
+                            })
+                            row(panel,"Restore with SwinIR","Save copy") {
+                                a.desktop.enqueue(frames,crop,"GUIDED","swinir",profile(),85,capture,source,context.text.toString().trim())
+                                a.dismissPanel()
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun gallery(initialHistory:List<Uri>){
@@ -514,7 +580,15 @@ internal class Panels(private val a:CameraActivity) {
         var currentMime="image/jpeg"
         val enhance=a.label("Enhance",14,GOLD).apply {
             background=a.shape(0xbf202023.toInt(),18);visibility=View.GONE
-            setOnClickListener{enhanceExisting(history[ix],currentFile)}
+            setOnClickListener{
+                val uri=history[ix]
+                val filename=currentFile
+                if(!android.os.Build.MODEL.startsWith("SM-A556")) enhanceExisting(uri,filename)
+                else page("Enhance") { body ->
+                    row(body,"Zoom studio","Three views") { enhanceExisting(uri,filename,true) }
+                    row(body,"Desktop enhancement","›") { enhanceExisting(uri,filename) }
+                }
+            }
         }
         frame.addView(enhance,FrameLayout.LayoutParams(d(84),d(36),Gravity.TOP or Gravity.END).apply{topMargin=top+d(6);rightMargin=d(12)})
         fun player(uri:Uri, mime:String) =

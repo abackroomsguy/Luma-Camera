@@ -23,6 +23,12 @@ class Probe:Activity() {
     private val battery by lazy { getSystemService(android.os.BatteryManager::class.java) }
 
     private fun benchmark() {
+        val report=java.io.File(filesDir,"preview-benchmark.txt")
+        report.writeText("")
+        fun record(line:String) {
+            report.appendText(line+"\n")
+            Log.i("A55Probe",line)
+        }
         val variants = listOf(
             PreviewSettings(PreviewMode.OFF),
             PreviewSettings(PreviewMode.LOW),
@@ -36,14 +42,14 @@ class Probe:Activity() {
             h.postDelayed({ engine.setPreviewEnhancement(setup); engine.updateThermalStatus(thermal.currentThermalStatus) },elapsed)
             for (sample in 1..5) h.postDelayed({
                 val ai = engine.previewStats()
-                Log.i("A55Probe","BENCH case=$index sample=$sample native=${engine.nativeCameraFps()} " +
+                record("BENCH case=$index sample=$sample native=${engine.nativeCameraFps()} " +
                     "render=${engine.cameraFps()} thermal=${thermal.currentThermalStatus} drops=${engine.droppedPreviewFrames()} " +
                     "batteryUa=${battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)} $ai")
             },elapsed + 3500L + sample*1000L)
             elapsed += 9000L
         }
         h.postDelayed({
-            Log.i("A55Probe","BENCH_DONE")
+            record("BENCH_DONE")
             finish()
         },elapsed)
     }
@@ -71,6 +77,7 @@ class Probe:Activity() {
         })
         if (!benchmark) engine.setZoom(zs.first())
         if (benchmark) {
+            java.io.File(filesDir,"preview-benchmark.txt").delete()
             engine.setZoom(12f)
             if (intent.getBooleanExtra("fixed",false)) engine.useFixedBenchmarkFps()
         }

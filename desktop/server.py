@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import logging
@@ -172,6 +173,8 @@ class BodyLimit:
         if scope["type"]!="http" or scope["method"] not in ("POST", "PUT"):
             return await self.app(scope, receive, send)
         maximum = MAX_BODY if scope["path"] == "/jobs" else (512 << 10 if scope["method"] == "PUT" else 8192)
+        if scope["path"] == "/zoom/describe":
+            maximum = MAX_FRAME
         total = 0
 
         async def limited():
@@ -216,6 +219,16 @@ def create_app(state, models, host="127.0.0.1", port=8743):
                 meta = processor.process(paths,directory/"result.jpg",**opts,mark=mark)
             else:
                 with claim_gpu(lambda: mark(1,"Waiting for GPU")):
+                    if opts["mode"]=="GUIDED":
+                        from zoom_guide import describe
+                        opts = opts.copy()
+                        note = opts.pop("guidance","")
+                        if note and opts["style"]=="signature":
+                            mark(2,"Interpreting your subject description")
+                            choice = describe(paths[0],opts["crop"],processor.models,note)
+                            suggested = choice.strip().lower().strip(".! ")
+                            if suggested in STYLES:
+                                opts["style"]=suggested
                     meta = processor.process(paths,directory/"result.jpg",**opts,mark=mark)
             store.mark(jid,99,"Saving result")
             with store.open() as db:
@@ -282,6 +295,30 @@ def create_app(state, models, host="127.0.0.1", port=8743):
     async def ping(req: Request):
         auth(req)
         return Response(status_code=204)
+
+    @app.post("/zoom/describe")
+    async def describe_zoom(req: Request, crop: float):
+        auth(req)
+        if not 1 <= crop <= 200:
+            raise HTTPException(422, "Invalid crop")
+        if gpu.locked() or not queue.empty():
+            raise HTTPException(503, "GPU busy, try again shortly")
+        payload = await req.body()
+
+        def run():
+            from zoom_guide import describe
+            with claim_gpu():
+                return describe(io.BytesIO(payload), crop, processor.models)
+
+        async with gpu:
+            try:
+                caption = await asyncio.to_thread(run)
+            except (ValueError, Image.UnidentifiedImageError):
+                raise HTTPException(422, "Expected a sensor JPEG")
+            except Exception:
+                LOG.exception("Zoom description failed")
+                raise HTTPException(503, "Check the desktop vision model")
+        return {"description": caption}
 
     @app.post("/pair")
     async def pair(req: Request):
@@ -380,12 +417,20 @@ def create_app(state, models, host="127.0.0.1", port=8743):
             if (not isinstance(sizes,list) or not 1 <= len(sizes) <= 8 or
                 any(type(n) is not int or not 0 < n <= (MAX_DNG if mode == "RAW" else MAX_FRAME) for n in sizes) or sum(sizes) > MAX_BODY):
                 raise ValueError
-            if not 1 <= crop <= 200 or mode not in ("OFF","NATURAL","EXTREME","SIGNATURE","RAW") or model not in ("auto","swinir","realesrgan"):
+            if not 1 <= crop <= 200 or mode not in ("OFF","NATURAL","EXTREME","SIGNATURE","RAW","GUIDED") or model not in ("auto","swinir","realesrgan"):
                 raise ValueError
             if mode == "NATURAL" and model == "realesrgan":
                 raise ValueError
             development = {}
-            if mode == "RAW":
+            if mode == "GUIDED":
+                if model != "swinir":
+                    raise ValueError
+                development = development_options(manifest.get("style"),manifest.get("strength",85))
+                note = manifest.get("guidance","")
+                if not isinstance(note,str) or len(note)>320:
+                    raise ValueError
+                development["guidance"]=note.strip()
+            elif mode == "RAW":
                 if model != "auto" or len(sizes) != 1:
                     raise ValueError
                 development = development_options(manifest.get("style","natural"),manifest.get("strength",65),

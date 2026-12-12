@@ -216,14 +216,23 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
                     float edge = -dot(d,vec4(.25));
                     float contrast = smoothstep(.004,.035,abs(edge));
                     float correction = mix(smooth*.65,clamp(edge*.95,-.045,.045),contrast);
-                    float room = min(max(max(n.x,n.y),max(n.z,n.w))-y, y-min(min(n.x,n.y),min(n.z,n.w)));
+                    // Use a broader band for local contrast while suppressing smooth-field noise.
+                    vec4 outer = vec4(dot(texture2D(image,uv+stepX*2.7).rgb,luma),
+                                      dot(texture2D(image,uv-stepX*2.7).rgb,luma),
+                                      dot(texture2D(image,uv+stepY*2.7).rgb,luma),
+                                      dot(texture2D(image,uv-stepY*2.7).rgb,luma));
+                    float broad = y - dot(outer,vec4(.25));
+                    float textureGate = smoothstep(.008,.04,abs(broad)) * (1.0-smoothstep(.12,.32,abs(broad)));
+                    correction += clamp(broad*.34,-.024,.024)*textureGate;
+                    float room = min(max(max(outer.x,outer.y),max(outer.z,outer.w))-y, y-min(min(outer.x,outer.y),min(outer.z,outer.w)));
                     rgb += filterStrength*clamp(correction,-max(.006,room),max(.006,room));
                 }
                 if (enhanced && detailWeight > 0.0) {
                     vec2 ai = texture2D(detailMap,screen).rg;
                     // Motion/AE changes should reveal the newer camera frame immediately.
                     float valid = 1.0-smoothstep(.018,.075,abs(y-ai.g));
-                    rgb += ai.r*valid*detailWeight;
+                    float support = smoothstep(.012,.065,abs(ai.r));
+                    rgb += ai.r*valid*detailWeight*(1.0-.35*support);
                 }
                 rgb = clamp(rgb * gain,0.0,1.0);
                 rgb = m43Apply(rgb);

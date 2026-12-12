@@ -46,3 +46,11 @@ edge corrections using neighboring luminance. High also blends more of the
 motion-checked neural residual into the live image. The updated GLES shaders
 passed host compilation and linking. Earlier device timings above describe
 the previous filter revision.
+
+## Galaxy A55, December 13
+
+High runs FSRCNN-small with FP16 storage and motion-checked detail. A 600×800 preview probe at 12× recorded 29.73 median rendered FPS, 25.73 inference FPS and 8.91 ms median inference time at the adapted 126×168 input. Five samples, thermal status 0. See [measurements](evidence/computational-a55/preview-dec13.txt). These figures do not establish full-screen visual quality or sustained thermal performance.
+
+A55 Camera2 lists no concurrent rear pair. The app closes the ordinary preview without an extra abort and animates the previous image until fresh frames arrive. Torch, recording and pending capture retain the flush path. A transition still has a live-image gap. [Gesture timings](evidence/computational-a55/handoff-dec13.txt) measure when the lens readout changed after injection. They do not measure sensor blackout directly. No Knox cause was established. No root is required.
+
+Run tests/camera2/run.sh --benchmark true and tests/zoom/run.sh RZCX90L84PH with the A55 connected and unlocked. Keep the camera foregrounded for the whole test.

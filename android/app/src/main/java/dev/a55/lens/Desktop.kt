@@ -239,8 +239,35 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
         main.post { if (!closed) callback(message) }
     }
     private fun persist() { check(prefs.edit().putString("queue", jobs.toString()).commit()) { "Unable to save queue" } }
+    fun describeZoom(uri:Uri,crop:Float,done:(Result<String>)->Unit) {
+        val server=remote ?: return done(Result.failure(IOException("Pair a desktop first")))
+        val body=object:RequestBody(){
+            override fun contentType()="image/jpeg".toMediaType()
+            override fun contentLength()=length(uri)
+            override fun writeTo(sink:okio.BufferedSink){
+                requireNotNull(ctx.contentResolver.openInputStream(uri)).use { input ->
+                    input.copyTo(sink.outputStream())
+                }
+            }
+        }
+        val request=server.request("/zoom/describe").build()
+        val url=request.url.newBuilder().addQueryParameter("crop",crop.toString()).build()
+        server.http.newCall(request.newBuilder().url(url).post(body).build()).enqueue(object:Callback {
+            override fun onFailure(call:Call,e:IOException){
+                switchRoute(server)
+                main.post { if(!closed) done(Result.failure(e)) }
+            }
+            override fun onResponse(call:Call,response:Response){
+                val result=runCatching {
+                    response.use { JSONObject(it.checked().body!!.string()).getString("description") }
+                }
+                main.post { if(!closed) done(result) }
+            }
+        })
+    }
+
     fun enqueue(frames:List<Uri>, crop:Float, mode:String, model:String,
-                style:String="signature", strength:Int=65, captureId:String="", compareTo:Uri?=null) {
+                style:String="signature", strength:Int=65, captureId:String="", compareTo:Uri?=null, guidance:String="") {
         val p = remote ?: run { report("Saved locally · pair a desktop for enhancement"); return }
         control.execute {
         synchronized(lock) {
@@ -248,7 +275,7 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
             jobs.put(JSONObject().put("request",id).put("frames",JSONArray(frames.map { it.toString() }))
                 .put("pin",p.pin).put("crop",crop.toDouble()).put("mode",mode).put("model",model)
                 .put("style",style).put("strength",strength.coerceIn(0,100)).put("capture",captureId)
-                .put("compare",compareTo?.toString()))
+                .put("compare",compareTo?.toString()).put("guidance",guidance.take(320)))
             persist()
         }
         report("Queued for desktop")
@@ -283,9 +310,10 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
                 val sizes = uris.map(::length)
                 val spec = JSONObject().put("request_id",id).put("mode",job.getString("mode"))
                     .put("model",job.getString("model")).put("crop",job.getDouble("crop")).put("sizes",JSONArray(sizes))
-                if (job.getString("mode") in listOf("SIGNATURE","RAW")) {
+                if (job.getString("mode") in listOf("SIGNATURE","RAW","GUIDED")) {
                     spec.put("style",job.optString("style","signature")).put("strength",job.optInt("strength",65))
                 }
+                if(job.getString("mode")=="GUIDED") spec.put("guidance",job.optString("guidance"))
                 val body = spec.toString().toRequestBody("application/json".toMediaType())
                 val result = p.http.newCall(p.request("/transfers").post(body).build()).execute().use { JSONObject(it.checked().body!!.string()) }
                 synchronized(lock) {
@@ -388,7 +416,7 @@ class Desktop(private val ctx: Context, private val status: (String) -> Unit, pr
         val name = if (capture.matches(Regex("[0-9]+-[a-zA-Z0-9]+")))
             "Lens-$capture-${mode.lowercase(java.util.Locale.ROOT)}-${id.take(12)}.jpg"
         else "Lens_${mode}_${id.take(12)}.jpg"
-        val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         // Resume cleanly if the process died between publishing and dequeuing.
         val directory = "Pictures/A55 Lens/Enhanced/"
         val lookup = Bundle().apply {

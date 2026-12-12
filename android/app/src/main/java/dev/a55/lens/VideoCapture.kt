@@ -80,7 +80,7 @@ internal class VideoCapture private constructor(
                 put(MediaStore.MediaColumns.IS_PENDING,1)
             }
             val media = context.contentResolver
-            val uri = requireNotNull(media.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values))
+            val uri = requireNotNull(media.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),values))
             var descriptor: ParcelFileDescriptor? = null
             var recorder: MediaRecorder? = null
             try {

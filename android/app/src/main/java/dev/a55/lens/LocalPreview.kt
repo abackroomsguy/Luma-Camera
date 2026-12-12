@@ -167,7 +167,7 @@ internal class LocalPreview(private val assets: AssetManager) {
         val now = SystemClock.elapsedRealtimeNanos()
         val chosen = settings.benchmarkModel ?: PreviewModel.FSRCNN
         val maxSide = settings.benchmarkSide.takeIf { it > 0 } ?: run {
-            val size = if (level == PreviewMode.HIGH) 184 else 128
+            val size = if (level == PreviewMode.HIGH) 224 else 144
             (size - load * 24 - if (thermal >= PowerManager.THERMAL_STATUS_MODERATE) 32 else 0)
                 .coerceIn(56, max(56, (1920 / crop).roundToInt())) / 8 * 8
         }

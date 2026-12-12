@@ -29,7 +29,13 @@ class Develop: Activity() {
         val pin=intent.getStringExtra("pin") ?: return
         val code=intent.getStringExtra("code") ?: return
         val raw=intent.getBooleanExtra("raw",false)
-        val mode=if(raw) "RAW" else "SIGNATURE"
+        val guided=intent.getBooleanExtra("guided",false)
+        val mode=if(raw) "RAW" else if(guided) "GUIDED" else "SIGNATURE"
+        File(filesDir,"test-result.txt").writeText("Running")
+        fun resultLog(message:String) {
+            File(filesDir,"test-result.txt").appendText(message+"\n")
+            Log.i("LumaDevTest",message)
+        }
         source=File(cacheDir,if(raw) "chart.dng" else "chart.jpg")
         val key=System.currentTimeMillis().toString()+"-test01"
         if(raw) assets.open("chart.dng").use { input ->source.outputStream().use { input.copyTo(it) } }
@@ -44,7 +50,7 @@ class Develop: Activity() {
         }
         digest=hash()
         start=SystemClock.elapsedRealtime()
-        desktop=Desktop(this,{ Log.i("LumaDevTest",it) },{ uri,compare ->
+        desktop=Desktop(this,{ resultLog(it) },{ uri,compare ->
             try {
                 val size=BitmapFactory.Options().apply {inJustDecodeBounds=true}
                 contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,size) }
@@ -54,8 +60,8 @@ class Develop: Activity() {
                 check(size.outWidth==960 && size.outHeight==720 && name.startsWith("Lens-$key-${mode.lowercase(java.util.Locale.ROOT)}-"))
                 check(hash().contentEquals(digest))
                 check(compare==Uri.fromFile(source))
-                Log.i("LumaDevTest","PASS paired TLS, durable transfer, $mode, download, original hash, linked MediaStore derivative 960x720 elapsedMs=${SystemClock.elapsedRealtime()-start}")
-            } catch (e:Exception) { Log.e("LumaDevTest","FAIL validation",e) }
+                resultLog("PASS paired TLS, durable transfer, $mode, download, original hash, linked MediaStore derivative 960x720 elapsedMs=${SystemClock.elapsedRealtime()-start}")
+            } catch (e:Exception) { resultLog("FAIL validation $e") }
             finally {
                 contentResolver.delete(uri,null,null)
                 source.delete()
@@ -63,7 +69,14 @@ class Develop: Activity() {
             }
         })
         desktop.pair(host,pin,code) { result ->
-            if (result!="Desktop paired") { Log.e("LumaDevTest","FAIL pairing $result"); finish() }
+            if (result!="Desktop paired") { resultLog("FAIL pairing $result"); finish() }
+            else if(guided) {
+                val uri=Uri.fromFile(source)
+                desktop.describeZoom(uri,4f) { caption ->
+                    if(caption.getOrNull().isNullOrBlank()) resultLog("FAIL description ${caption.exceptionOrNull()}")
+                    else desktop.enqueue(listOf(uri),4f,mode,"swinir","signature",85,key,uri,"A color chart with a checkerboard")
+                }
+            }
             else desktop.enqueue(listOf(Uri.fromFile(source)),1f,mode,"auto",if(raw) "natural" else "aviation",65,key,Uri.fromFile(source))
         }
     }

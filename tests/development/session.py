@@ -54,7 +54,7 @@ with ExitStack() as stack:
         stack.callback(device,serial,"reverse","--remove",f"tcp:{phone_port}")
         code=store.pair_code()
         device(serial,"shell","am","start","-S","-W","-n","dev.luma.developmentprobe/.Develop",
-               "--es","host",f"127.0.0.1:{phone_port}","--es","pin",pin,"--es","code",code,"--ez","raw",str(os.environ.get("TEST_DNG")=="1").lower())
+               "--es","host",f"127.0.0.1:{phone_port}","--es","pin",pin,"--es","code",code,"--ez","guided",str(os.environ.get("TEST_GUIDED")=="1").lower(),"--ez","raw",str(os.environ.get("TEST_DNG")=="1").lower())
         pids[serial]=device(serial,"shell","pidof","dev.luma.developmentprobe")
         for _ in range(80):
             with store.open() as db:
@@ -63,7 +63,7 @@ with ExitStack() as stack:
         else: raise RuntimeError("Pairing timeout on "+serial)
     for serial,pid in pids.items():
         for _ in range(120):
-            log=device(serial,"logcat","-d",f"--pid={pid}","-s","LumaDevTest:I")
+            log=device(serial,"exec-out","run-as","dev.luma.developmentprobe","cat","files/test-result.txt")
             if "PASS paired" in log: print(serial,log.split("PASS paired")[-1].strip());break
             if "FAIL " in log: raise RuntimeError(log)
             time.sleep(.5)

@@ -12,7 +12,7 @@ internal class ZoomGesture(
     private val eligible: (Float, Float) -> Boolean,
     private val overWheel: (Float, Float) -> Boolean,
     private val begin: () -> Unit,
-    private val scale: (Float) -> Unit,
+    private val scale: (factor:Float, finalSample:Boolean) -> Unit,
     private val drag: (Float) -> Unit,
     private val end: () -> Unit
 ) {
@@ -48,7 +48,7 @@ internal class ZoomGesture(
                 val j = e.findPointerIndex(b)
                 if (i >= 0 && j >= 0) {
                     val distance = distance(e, i, j)
-                    if (span > 1f && distance > 1f) scale(distance / span)
+                    if (span > 1f && distance > 1f) scale(distance / span,false)
                     span = distance
                 } else if (i >= 0) {
                     val x = e.getX(i)
@@ -59,7 +59,16 @@ internal class ZoomGesture(
             }
             MotionEvent.ACTION_POINTER_UP -> if (active) {
                 val id = e.getPointerId(e.actionIndex)
-                if (id == a || id == b) rebase(e, e.actionIndex)
+                if (id == a || id == b) {
+                    // The last MOVE may contain display-resampled coordinates.
+                    val i=e.findPointerIndex(a)
+                    val j=e.findPointerIndex(b)
+                    if (i>=0 && j>=0 && span>1f) {
+                        val finalSpan=distance(e,i,j)
+                        if (finalSpan>1f) scale(finalSpan/span,true)
+                    }
+                    rebase(e,e.actionIndex)
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val consumed = active

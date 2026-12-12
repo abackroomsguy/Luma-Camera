@@ -44,7 +44,7 @@ internal class StillStore(private val context: Context, private val captureDirec
             put(MediaStore.Images.Media.MIME_TYPE, mime)
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
-        val uri = requireNotNull(media.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        val uri = requireNotNull(media.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
         try {
             requireNotNull(media.openOutputStream(uri)).use(body)
             after(uri)
@@ -93,7 +93,7 @@ internal class StillStore(private val context: Context, private val captureDirec
             put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/A55 Lens")
             put(MediaStore.MediaColumns.IS_PENDING,1)
         }
-        val uri = requireNotNull(media.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,pending))
+        val uri = requireNotNull(media.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),pending))
         try {
             requireNotNull(media.openOutputStream(uri)).use { it.write(data.toString(2).toByteArray(Charsets.UTF_8)) }
             pending.clear()

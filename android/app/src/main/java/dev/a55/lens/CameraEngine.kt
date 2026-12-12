@@ -556,7 +556,7 @@ class CameraEngine(
                 val frameCrop=db.previewCrop(frameZoom,wanted)
                 updateRenderer { it.crop=frameCrop; it.zoom=frameZoom }
                 try { configure(opened,wanted) } catch (e: Exception) { failed("Physical lens ${wanted.id}: ${e.message}") }
-            } else closeCamera()
+            } else closeCamera(lensSwitch=true)
             return
         }
         activeZoom=desiredZoom
@@ -630,7 +630,8 @@ class CameraEngine(
         updateRenderer { it.disconnect() }
         surface=null
     }
-    private fun closeCamera() {
+    private fun closeCamera(lensSwitch:Boolean=false) {
+        val flush = !lensSwitch || torch || series!=null || clip!=null
         generation++
         torch = false
         camera.removeCallbacks(torchTick)
@@ -644,8 +645,12 @@ class CameraEngine(
         lens=null
         // Stop the old repeating torch request, then close the device even if
         // flushing or releasing one of its readers fails.
-        runCatching { session?.stopRepeating() }.onFailure { Log.w("A55Camera", "Stop repeating during close failed", it) }
-        runCatching { session?.abortCaptures() }.onFailure { Log.w("A55Camera", "Abort captures during close failed", it) }
+        // Closing the session already stops ordinary preview. Avoid a second HAL
+        // flush for a preview-only handoff between independent rear devices.
+        if (flush) {
+            runCatching { session?.stopRepeating() }.onFailure { Log.w("A55Camera", "Stop repeating during close failed", it) }
+            runCatching { session?.abortCaptures() }.onFailure { Log.w("A55Camera", "Abort captures during close failed", it) }
+        }
         try {
             clearReaders()
         } finally {

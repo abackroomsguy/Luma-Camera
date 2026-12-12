@@ -34,11 +34,11 @@ internal class Icon(ctx:Context, val kind:String):View(ctx) {
         }
         when(kind){
             "Shutter" -> {
-                p.color=Color.WHITE;p.strokeWidth=1.7f;c.drawCircle(0f,0f,34f,p)
+                p.color=Color.WHITE;p.strokeWidth=2.2f;c.drawCircle(0f,0f,35f,p)
                 p.style=Paint.Style.FILL
                 if(recordVideo) p.color=0xffff444e.toInt()
                 if(recordVideo && active)c.drawRoundRect(-14f,-14f,14f,14f,4f,4f,p)
-                else c.drawCircle(0f,0f,29.8f,p)
+                else c.drawCircle(0f,0f,30.5f,p)
             }
             "Torch" -> {line(1f,-10f,-6f,1f,-.5f,1f,-2f,10f,7f,-3f,1f,-3f,3f,-10f,1f,-10f);if(!active)line(-10f,-8f,9f,10f)}
             "Grid" -> { c.drawRoundRect(-9f,-8f,9f,8f,2f,2f,p);for(v in listOf(-3f,3f)){c.drawLine(v,-8f,v,8f,p);c.drawLine(-9f,v,9f,v,p)} }
@@ -106,12 +106,17 @@ internal class Wheel(ctx:Context, private val changed:(Float)->Unit, private val
         val radius=width*.65f
         val cx=width/2f
         val cy=radius+20*d
-        p.style=Paint.Style.FILL;p.color=0xe71c1d1e.toInt();c.drawCircle(cx,cy,radius+8*d,p)
+        p.style=Paint.Style.FILL;p.color=0xf0131418.toInt();c.drawCircle(cx,cy,radius+8*d,p)
+        p.style=Paint.Style.STROKE
+        p.strokeWidth=d*.65f
+        p.color=0x70ffffff
+        c.drawCircle(cx,cy,radius+8*d,p)
+        p.style=Paint.Style.FILL
         p.strokeWidth=1.15f*d
         for(z in ticks){
             val a=angle(z);if(abs(a)>1.25)continue
             val r=radius-2*d
-            p.color=0xff858585.toInt()
+            p.color=0xffadb0b6.toInt()
             c.drawLine(cx+(sin(a)*r).toFloat(),cy-(cos(a)*r).toFloat(),cx+(sin(a)*(r-5*d)).toFloat(),cy-(cos(a)*(r-5*d)).toFloat(),p)
         }
         p.textAlign=Paint.Align.CENTER;p.textSize=13*d;p.typeface=type

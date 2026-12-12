@@ -16,3 +16,4 @@ __pycache__/
 /desktop/.runtime/
 /desktop/.cache/
 .pytest_cache/
+/desktop/models/smolvlm/
