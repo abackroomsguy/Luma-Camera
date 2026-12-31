@@ -3,9 +3,8 @@
 set -euo pipefail
 serial=${1:?Usage: tests/zoom/run.sh SERIAL}
 case "$serial" in
-    59101FDCR000CT) lock=/tmp/luma-pixel-adb.lock; pixel=true ;;
-    RZCX90L84PH) lock=/tmp/a55-adb.lock; pixel=false ;;
-    *) echo "No exclusive test lock configured for this serial" >&2; exit 2 ;;
+    RZCX90L84PH) lock=/tmp/a55-adb.lock ;;
+    *) echo "Only the authorized SM-A556B serial is configured for this physical test" >&2; exit 2 ;;
 esac
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cache=${A55_TOOLS:-"$root/.tools"}
@@ -38,7 +37,7 @@ device shell input keyevent KEYCODE_HOME
 sleep 0.4
 device shell am start -W -n dev.a55.lens/.CameraActivity
 device shell dumpsys gfxinfo dev.a55.lens reset > /dev/null
-device shell am instrument -w -e pixel "$pixel" dev.luma.zoomtest/.ZoomTest | tee gesture.log
+device shell am instrument -w dev.luma.zoomtest/.ZoomTest | tee gesture.log
 device shell dumpsys gfxinfo dev.a55.lens | rg 'Total frames rendered|Janky frames:|percentile:' || true
 device shell dumpsys meminfo dev.a55.lens | rg 'TOTAL PSS:|TOTAL RSS:' || true
 rg -q 'PASS hold' gesture.log

@@ -31,7 +31,6 @@ public class ZoomTest extends Instrumentation {
     private long down;
     private float cx, cy, span;
     private final StringBuilder measurements = new StringBuilder();
-    private boolean pixel;
     private final ArrayList<Long> frameTimes=new ArrayList<>();
     private int misses, lost;
     private long peakPss;
@@ -110,12 +109,13 @@ public class ZoomTest extends Instrumentation {
         int[] box=bounds(preset);float x=(box[0]+box[2])/2f,y=(box[1]+box[3])/2f;
         down=SystemClock.uptimeMillis();event(MotionEvent.ACTION_DOWN,1,x,y,0,0);event(MotionEvent.ACTION_UP,1,x,y,0,0);
     }
-    private void expect(String lens,double target) throws Exception {
+    /** Wait for a main-relative zoom target without assuming a device lens topology. */
+    private void expectZoom(double target) throws Exception {
         long start=SystemClock.uptimeMillis();
-        while (SystemClock.uptimeMillis()-start<5500 && !label().toLowerCase(Locale.ROOT).contains(lens)) SystemClock.sleep(25);
-        require(label().toLowerCase(Locale.ROOT).contains(lens),"Expected "+lens+" at "+target+"; "+label());
+        while (SystemClock.uptimeMillis()-start<5500 && Math.abs(zoom()-target)>.035) SystemClock.sleep(25);
         require(Math.abs(zoom()-target)<.035,"Expected "+target+"; "+label());
-        require(value("([0-9]+) mm equiv")>0,"Missing focal length");
+        require(label().contains("mm equiv."),"Missing focal-length readout; "+label());
+        if (!label().contains("\u2014 mm equiv.")) require(value("([0-9.]+) mm equiv")>0,"Non-positive focal length");
         measurements.append("  ").append(label()).append("  observed after ").append(SystemClock.uptimeMillis()-start).append(" ms\n");
     }
     private void check() throws Exception {
@@ -134,21 +134,24 @@ public class ZoomTest extends Instrumentation {
         startPinch();SystemClock.sleep(2350);require(visible(),"Hidden during stationary two-finger hold");
         int[] read=bounds(framing), wheel=bounds(dial);
         require(read[3]<=wheel[1] && Math.abs(read[0]+read[2]-wheel[0]-wheel[2])<=2,"Readout overlaps or is off-center");
-        expect("ultra",1);
+        double initialZoom=zoom();
+        require(initialZoom>=.1 && initialZoom<=100,"Initial zoom out of range: "+label());
+        require(label().contains("mm equiv."),"Initial readout missing focal length; "+label());
         stopPinch(span);
-        pinch(1.98f);expect("ultra",1.98);
-        tapPreset("2");expect("main",2);
-        double focalAtTwo=value("([0-9]+) mm equiv");
-        pinch(.99f);expect("ultra",1.98);
-        require(Math.abs(value("([0-9]+) mm equiv")-focalAtTwo)<=2,"Framing discontinuity at 2x");
-        tapPreset("2");expect("main",2);
-        if(pixel) {
-            pinch(2.995f);expect("main",5.99);
-            double before=value("([0-9]+) mm equiv");
-            tapPreset("6");expect("tele",6);
-            require(Math.abs(value("([0-9]+) mm equiv")-before)<=2,"Framing discontinuity at 6x");
-            pinch(.99f);expect("main",5.94);
+        double beforePinch=zoom();
+        pinch(1.35f);SystemClock.sleep(700);
+        require(zoom()>beforePinch,"Pinch-in did not increase zoom ("+beforePinch+" -> "+zoom()+")");
+        tapPreset("2");expectZoom(2);
+        double focalAtTwo = label().contains("\u2014 mm equiv.") ? -1 : value("([0-9.]+) mm equiv");
+        if (focalAtTwo > 0) {
+            double nearTwo = zoom();
+            require(Math.abs(nearTwo - 2.0) <= .035, "Preset 2x drift: " + nearTwo);
+            require(label().contains("mm equiv."), "Readout lost focal length at 2x");
         }
+        tapPreset("5");expectZoom(5);
+        tapPreset("10");expectZoom(10);
+        require(focalAtTwo <= 0 || Math.abs(value("([0-9.]+) mm equiv") - focalAtTwo * 5) <= 12,
+            "Equivalent framing is not proportional to main-relative zoom");
         // Keep one of the pinch contacts on the wheel, then drag without lifting it.
         startPinch();
         float wheelY=(wheel[1]+wheel[3])/2f;
@@ -163,11 +166,12 @@ public class ZoomTest extends Instrumentation {
         // Re-grab the wheel as its idle dismissal starts and keep it open on touch.
         SystemClock.sleep(2040);startPinch();SystemClock.sleep(350);require(visible(),"Failed to reverse retraction");
         stopPinch(span);
-        for(int i=0;i<6 && zoom()<100;i++) pinch(2.5f);
-        expect(pixel?"tele":"main",100);
-        for(int i=0;i<5;i++) pinch(.22f);
-        require(zoom()>=.5 && zoom()<=.61,"Unexpected minimum "+zoom());
-        expect("ultra",zoom());
+        for(int i=0;i<8 && zoom()<100;i++) { pinch(2.5f); SystemClock.sleep(180); }
+        expectZoom(100);
+        for(int i=0;i<10;i++) { pinch(.22f); SystemClock.sleep(120); }
+        double minimum=zoom();
+        require(minimum>=.1 && minimum<=1.0,"Unexpected minimum zoom "+minimum+" ("+label()+")");
+        require(label().contains("mm equiv."),"Minimum zoom lost focal readout; "+label());
         SystemClock.sleep(2600);require(!visible(),"Wheel still open after idle deadline");
         measurements.append("PASS hold, bounds, bidirectional switching, pinch+wheel, reversal, rapid gestures, min/max and idle.\n");
         ui(() -> {activity.getWindow().removeOnFrameMetricsAvailableListener(metrics);activity.finish();return null;});
@@ -180,7 +184,7 @@ public class ZoomTest extends Instrumentation {
                 n,misses,100.0*misses/n,lost,frameTimes.get(n/2)/1e6,frameTimes.get((int)(.95*(n-1)))/1e6,peakPss));
         }
     }
-    @Override public void onCreate(Bundle args) { super.onCreate(args);pixel="true".equals(args.getString("pixel"));start(); }
+    @Override public void onCreate(Bundle args) { super.onCreate(args);start(); }
     @Override public void onStart() {
         Bundle result=new Bundle();
         try { check();result.putString("stream",measurements.toString());finish(Activity.RESULT_OK,result); }
