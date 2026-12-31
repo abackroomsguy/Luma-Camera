@@ -17,3 +17,8 @@ __pycache__/
 /desktop/.cache/
 .pytest_cache/
 /desktop/models/smolvlm/
+
+# Large local reference/calibration corpora and generated binary artifacts
+/calibration/data/
+/calibration/out/*.cube
+/builds/.verify-*.apk

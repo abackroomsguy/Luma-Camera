@@ -1,0 +1,372 @@
+{
+  "schema": "luma-m43-measured-transfer-v1",
+  "profile_kind": "measured_pairwise_transfer",
+  "name": "Luma M43 measured G7 RW2-to-JPEG transfer (LibRaw baseline)",
+  "built_in_photo_styles_modified": false,
+  "applies_to_samsung_isp": false,
+  "provenance": "Fitted from paired Panasonic Lumix DMC-G7 RW2/JPG frames. The RAW side is LibRaw/rawpy's G7 sRGB baseline, not raw sensor data; the target side is the G7 in-camera JPEG. This is a measured pairwise transfer, not a Panasonic RAW matrix, not a calibrated ColorChecker profile and not one of the built-in G7-inspired Photo Styles.",
+  "limitations": [
+    "Paired scene images have residual local differences (demosaic, noise, sharpening and tone mapping) that a global linear transform cannot represent.",
+    "A calibrated reflectance chart under controlled illuminants is required before claiming colorimetric G7 reproduction.",
+    "Never apply these coefficients to Samsung/Android ISP JPEGs; the built-in M43 profiles remain display-referred visual approximations."
+  ],
+  "alignment": "OpenCV ECC affine on quarter-resolution luminance; samples exclude clipped pixels and 64 px borders.",
+  "pair_count": 13,
+  "pairs": [
+    {
+      "stem": "G7FAR2I0100",
+      "raw_sha256": "c63717eb1b92495acb54917938da52c249e87ee0df4a202a02738a66a13a0910",
+      "jpeg_sha256": "6799b1b23c9bfe77152a06c319f10750deab3ef5d45c42a32c6678a50337c2ab",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.954093,
+      "affine_raw_to_jpeg": [
+        [
+          0.983184,
+          2.8e-05,
+          37.726593
+        ],
+        [
+          -5e-06,
+          0.982106,
+          29.185322
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 18.0044
+    },
+    {
+      "stem": "G7FAR2I0200",
+      "raw_sha256": "936d2843ed5cbf5e2fd1cf2647304e51e2b67b1f1a92c28b5e94f7e3a3ffff20",
+      "jpeg_sha256": "49a4fd29b06d687167a15c3e53774741bc18f29f6ed62e9b41a47b6ed9b36a8d",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.950555,
+      "affine_raw_to_jpeg": [
+        [
+          0.982944,
+          -6e-06,
+          38.246552
+        ],
+        [
+          -6e-05,
+          0.981765,
+          29.949873
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 18.3474
+    },
+    {
+      "stem": "G7FAR2I0400",
+      "raw_sha256": "c998f36abc5244610ce6df219b55004687a54d206ed8bdb1f7fd6975b6368263",
+      "jpeg_sha256": "eb67f9b405b71bd0efbe340cee456b1e793089c0c4dbd832967df456acf571c0",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.950379,
+      "affine_raw_to_jpeg": [
+        [
+          0.982878,
+          4e-05,
+          38.374752
+        ],
+        [
+          -0.000146,
+          0.981953,
+          29.825768
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 18.6072
+    },
+    {
+      "stem": "G7FAR2I0800",
+      "raw_sha256": "889196087215bffe543a381b3e3e9594a37fdde32c0fa608d81fcdf14a5eef50",
+      "jpeg_sha256": "884fd666ec20491dee0a741a03af93a6a1687c97028bd185f3abdd8e3038e287",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.943335,
+      "affine_raw_to_jpeg": [
+        [
+          0.982575,
+          2.5e-05,
+          39.034618
+        ],
+        [
+          -9.2e-05,
+          0.981277,
+          30.957504
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 26.3623
+    },
+    {
+      "stem": "G7FAR2I1600",
+      "raw_sha256": "757bc4ea2981fefb87e42a3d181d6c1a18ba30b7fae4bf5c687d7fc868b5f722",
+      "jpeg_sha256": "f0243e62d4e29bc369b21832f89fd1711d8d348e374d2e0b08bed53f4ba13735",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.94481,
+      "affine_raw_to_jpeg": [
+        [
+          0.982425,
+          3.4e-05,
+          39.358585
+        ],
+        [
+          6.8e-05,
+          0.980846,
+          31.33736
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 25.6305
+    },
+    {
+      "stem": "G7FAR2I3200",
+      "raw_sha256": "4220ff00202d6f1fe84947817c77bc0bca5fcb2256ef50899e9f2fa9e93f61d0",
+      "jpeg_sha256": "ca7ce62dc7b71bb9a18323b548eca89e61eee1588edd6f8a8b1dd4b458f59d50",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.949675,
+      "affine_raw_to_jpeg": [
+        [
+          0.982404,
+          3.6e-05,
+          39.398033
+        ],
+        [
+          8.5e-05,
+          0.980863,
+          31.233835
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 20.7741
+    },
+    {
+      "stem": "G7INBI00100",
+      "raw_sha256": "83bc917c4167748e666c4215a36e7d6414425b15e31cd04b6e8c8d9434d41502",
+      "jpeg_sha256": "926d0ed21f461d651bcc48e379ff230b91da5980c7dbf16beb88ca2deb86efb0",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.995641,
+      "affine_raw_to_jpeg": [
+        [
+          0.996569,
+          2e-05,
+          7.359921
+        ],
+        [
+          -6e-06,
+          0.995406,
+          7.430716
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 9.2803
+    },
+    {
+      "stem": "G7INBI00200",
+      "raw_sha256": "2730c451fda6b3c135beb7b0095a9710fbcf85a412f6518f58804f41cbf60f57",
+      "jpeg_sha256": "3b97ab77d299cc2e023c87b2d418d314dd1cd3967cc4f32c5752799d4f9c74a9",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.994054,
+      "affine_raw_to_jpeg": [
+        [
+          0.996574,
+          2e-05,
+          7.347755
+        ],
+        [
+          -1.8e-05,
+          0.995382,
+          7.50473
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 9.0272
+    },
+    {
+      "stem": "G7INBI00400",
+      "raw_sha256": "668c680fa314c00b30f7ce31f871fb465d483ca30b8ce3155955da3854f59814",
+      "jpeg_sha256": "8014f98b478404540fecd381281008947433e3ea942e03e7bb1f32816dd1aef3",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.993826,
+      "affine_raw_to_jpeg": [
+        [
+          0.996574,
+          2.3e-05,
+          7.34438
+        ],
+        [
+          -1.8e-05,
+          0.99538,
+          7.513818
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 8.1384
+    },
+    {
+      "stem": "G7INBI00800",
+      "raw_sha256": "aff2efed847c741f6db20119fddca3529db5ab3dab9efa91ed3e8fad055ecaf1",
+      "jpeg_sha256": "6e0cb40517053be1ad0cc63cdc5ef35f0254cef475abc3043d02cb9b19ab1c16",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.994068,
+      "affine_raw_to_jpeg": [
+        [
+          0.99657,
+          2.2e-05,
+          7.368645
+        ],
+        [
+          -2.1e-05,
+          0.995381,
+          7.527507
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 9.1635
+    },
+    {
+      "stem": "G7INBI01600",
+      "raw_sha256": "07319575b777c6391421356a5de93d1714529755a97533a46dd23660dccfa527",
+      "jpeg_sha256": "114a6ce31f334ae1db96f26c00af7ff7583432868529594f96512f4c85189ba4",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.993794,
+      "affine_raw_to_jpeg": [
+        [
+          0.99657,
+          2.3e-05,
+          7.389627
+        ],
+        [
+          -2.3e-05,
+          0.995372,
+          7.562316
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 7.7193
+    },
+    {
+      "stem": "G7INBI03200",
+      "raw_sha256": "d247c99cd6596c759fe57598dc87e57860b6bba4c1a7c53ac16b4407beef65b9",
+      "jpeg_sha256": "28d68787b5c0b92a47ab695b3833bd1b4813562e6467a7ea400b36d9cc8c2c54",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.993872,
+      "affine_raw_to_jpeg": [
+        [
+          0.996571,
+          1.9e-05,
+          7.404902
+        ],
+        [
+          -2.1e-05,
+          0.995385,
+          7.546766
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 8.4815
+    },
+    {
+      "stem": "G7INBI06400",
+      "raw_sha256": "76a4b5f700623e0f731c2f289869283e6065880bfde06e2c82cbf05812a7ba39",
+      "jpeg_sha256": "2f742a36f2cb3286dbc3e90199ae8ee4cd6d2cd92491fa04a7b4c59c1f878f31",
+      "jpeg_size": [
+        4592,
+        3448
+      ],
+      "samples": 60000,
+      "ecc_correlation": 0.993739,
+      "affine_raw_to_jpeg": [
+        [
+          0.996564,
+          1.4e-05,
+          7.410658
+        ],
+        [
+          -1.8e-05,
+          0.995386,
+          7.519777
+        ]
+      ],
+      "mean_abs_error_code_before_fit": 10.9812
+    }
+  ],
+  "input_space": {
+    "transfer": "sRGB",
+    "description": "LibRaw/rawpy display-referred sRGB baseline (camera WB, auto bright enabled)",
+    "working_space": "linear sRGB"
+  },
+  "output_space": {
+    "transfer": "sRGB",
+    "description": "G7 in-camera JPEG rendered to sRGB 8-bit code values"
+  },
+  "linear_3x3_plus_offset": {
+    "matrix_row_major": [
+      [
+        0.7188262939453125,
+        0.09726987779140472,
+        0.02197941206395626
+      ],
+      [
+        0.031559642404317856,
+        0.648805558681488,
+        0.1918933093547821
+      ],
+      [
+        -0.07510014623403549,
+        -0.09849400818347931,
+        1.0334068536758423
+      ]
+    ],
+    "offset": [
+      0.02804763987660408,
+      0.026379419490695,
+      0.03637940064072609
+    ],
+    "fit_rank": 4,
+    "least_squares_condition_samples": 780000
+  },
+  "error": {
+    "baseline_mae_code": 14.6552,
+    "fitted_mae_code": 16.8897,
+    "fitted_p95_abs_error_code": 47.8307,
+    "usable_for_release_profile": false,
+    "acceptance_rule": "fitted_mae_code <= 8.0 and lower than LibRaw baseline"
+  },
+  "generated_by": "calibration/g7_calibrate.py"
+}
