@@ -485,11 +485,8 @@ internal class Panels(private val a:CameraActivity) {
                     }
                 } else 1f
                 if(guided) {
-                    val description=resolver.openInputStream(source)!!.use {
-                        androidx.exifinterface.media.ExifInterface(it).getAttribute("ImageDescription").orEmpty()
-                    }
-                    check(description.startsWith("Camera2 ID 0;") && crop>1f) {
-                        "Select a main-camera zoom photo taken at 2× or above"
+                    check(crop>1f) {
+                        "Select a zoomed capture with a digital crop above 1×"
                     }
                 }
                 originals to crop
@@ -596,8 +593,7 @@ internal class Panels(private val a:CameraActivity) {
             setOnClickListener{
                 val uri=history[ix]
                 val filename=currentFile
-                if(!android.os.Build.MODEL.startsWith("SM-A556")) enhanceExisting(uri,filename)
-                else page("Enhance") { body ->
+                page("Enhance") { body ->
                     row(body,"Zoom studio","Three views") { enhanceExisting(uri,filename,true) }
                     row(body,"Desktop enhancement","›") { enhanceExisting(uri,filename) }
                 }

@@ -186,12 +186,15 @@ class CameraEngine(
     internal fun supportsHorizonShutter():Boolean = selected()?.lens?.let(::supportsShutter) == true
 
     private fun supportsShutter(l:Lens):Boolean {
-        // A55 omits the manual capability and request keys. Both rear IDs were
-        // verified with actual SENSOR_EXPOSURE_TIME and SENSOR_SENSITIVITY results.
-        val verified = android.os.Build.MODEL=="SM-A556B" && (l.id=="0" || l.id=="2")
-        return (l.manual || verified) && inventory?.isPinned(l)!=true &&
+        // Some devices expose AE_OFF and the sensor exposure/sensitivity
+        // ranges without advertising MANUAL_SENSOR or the corresponding
+        // request keys, yet still honor them. Attempt the manual request on
+        // any such lens; meterShutter and repeatPreview verify the reported
+        // sensor values and fall back to auto exposure on rejection/mismatch.
+        return inventory?.isPinned(l)!=true &&
             R.CONTROL_AE_MODE_OFF in (l.c.get(C.CONTROL_AE_AVAILABLE_MODES) ?: intArrayOf()) &&
-            l.c.get(C.SENSOR_INFO_SENSITIVITY_RANGE)!=null && l.c.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE)!=null
+            l.c.get(C.SENSOR_INFO_SENSITIVITY_RANGE)!=null &&
+            l.c.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE)!=null
     }
 
     private fun rejectShutter() {

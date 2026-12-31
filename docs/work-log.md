@@ -53,7 +53,7 @@ Installed and launched builds/luma-a55-horizon.apk on SM-A556B after verifying t
 
 ### A55 Horizon shutter priority
 
-The SM-A556B omits manual sensor capability and the exposure/ISO request keys on IDs 0 and 2. Exposure compensation often changed ISO alone. A constrained high-speed session failed with camera error 4 and a second encoder experiment timed out. Neither high-speed path ships. Direct AE-off Camera2 requests returned 8, 4 and 2 ms on both lenses at ISO 800. Allow this exception only on the verified model and IDs. Check exposure results and fall back to auto on persistent mismatch. Standard manual-capable direct cameras use their published ranges.
+The tested SM-A556B omits manual sensor capability and the exposure/ISO request keys on its rear cameras. Exposure compensation often changed ISO alone. A constrained high-speed session failed with camera error 4 and a second encoder experiment timed out. Neither high-speed path ships. Direct AE-off Camera2 requests returned 8, 4 and 2 ms on both lenses at ISO 800. Horizon shutter therefore attempts AE-off when a lens advertises AE_OFF plus exposure and sensitivity ranges, regardless of model or camera ID, then verifies the returned sensor exposure and falls back to auto on request rejection or persistent mismatch. Standard manual-capable direct cameras use their published ranges.
 
 Use Video → Tools → Horizon lock → Horizon shutter. Default 1/250 s, optional 1/125 s, 1/500 s or Auto. The controller seeds from AE and meters the existing ungraded RGB sample. Locking exposure holds the adjustments. ISO can saturate in low light. For REALTIME cameras use measured shutter and readout skew for the middle row's estimated exposure midpoint, and sensor timing for encoder timestamps.
 
