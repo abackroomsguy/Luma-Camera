@@ -6,6 +6,8 @@ import android.graphics.*
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
+import luma.m43.M43ColorEngine
+import luma.m43.M43Recipe
 import java.util.UUID
 import kotlin.math.*
 import kotlinx.coroutines.currentCoroutineContext
@@ -62,9 +64,13 @@ internal suspend fun renderEdit(
     values: Map<String, Float>,
     cube: ColorCube?,
     canReuse: Boolean,
+    m43: M43Recipe? = null,
 ): Bitmap {
     val hasGeometry = values.any { it.key in geometry && it.value != 0f }
-    val hasGrade = cube != null || values.any { it.key !in geometry && it.value != 0f }
+    val hasManualGrade = cube != null || values.any { it.key !in geometry && it.value != 0f }
+    val effectiveM43 = resolveM43Recipe(m43, false)
+    val hasM43 = effectiveM43 != null && effectiveM43.strength > 0f
+    val hasGrade = hasManualGrade || hasM43
     val result =
         when {
             hasGeometry -> transformGeometry(source, values)
@@ -72,16 +78,26 @@ internal suspend fun renderEdit(
             else -> requireNotNull(source.copy(Bitmap.Config.ARGB_8888, true))
         }
     if (!hasGrade) return result
-    val grade = ColorGrade(values, cube)
+    val context = currentCoroutineContext()
     val width = result.width
     val height = result.height
+    if (hasM43) {
+        val pixels = IntArray(width * height)
+        result.getPixels(pixels, 0, width, 0, 0, width, height)
+        M43ColorEngine.processArgbInPlace(pixels, width, height, effectiveM43) {
+            context.ensureActive()
+            false
+        }
+        result.setPixels(pixels, 0, width, 0, 0, width, height)
+        if (!hasManualGrade) return result
+    }
+    val grade = ColorGrade(values, cube)
     val out = IntArray(width)
     var prev = IntArray(width)
     var curr = IntArray(width)
     var next = IntArray(width)
     result.getPixels(curr, 0, width, 0, 0, width, 1)
     curr.copyInto(prev)
-    val context = currentCoroutineContext()
     val xDistance = FloatArray(width) { x -> ((x + .5f) * 2 / width - 1).pow(2) }
     val local = if ((values["Clarity"] ?: 0f) != 0f) LocalLuminance(result) else null
     for (y in 0 until height) {
@@ -161,15 +177,23 @@ internal suspend fun saveEdit(
     name: String,
     values: Map<String, Float>,
     cube: ColorCube?,
+    m43: M43Recipe?,
     edge: Int,
     format: EditFormat,
     quality: Int,
 ): Uri {
     val transformed = values.any { (key, value) -> key in geometry && value != 0f }
-    val source = decodeEdit(context, sourceUri, edge, if (transformed) 8 else 4)
     val resolver = context.contentResolver
+    val sourceExif = runCatching { resolver.openInputStream(sourceUri)?.use { ExifInterface(it) } }.getOrNull()
+    val sourceM43 = sequenceOf(
+        ExifInterface.TAG_IMAGE_DESCRIPTION,
+        ExifInterface.TAG_USER_COMMENT,
+        ExifInterface.TAG_SOFTWARE,
+    ).mapNotNull { sourceExif?.getAttribute(it) }.firstOrNull(luma.m43.M43Metadata::isM43)
+    val effectiveM43 = resolveM43Recipe(m43, sourceM43 != null)
+    val source = decodeEdit(context, sourceUri, edge, if (transformed || effectiveM43 != null) 8 else 4)
     try {
-        val edited = renderEdit(source, values, cube, true)
+        val edited = renderEdit(source, values, cube, true, effectiveM43)
         try {
             currentCoroutineContext().ensureActive()
             val id = UUID.randomUUID().toString().take(8)
@@ -224,7 +248,15 @@ internal suspend fun saveEdit(
                             )) {
                             original.getAttribute(tag)?.let { exif.setAttribute(tag, it) }
                         }
-                        exif.setAttribute("Software", "AI Gallery photo editor")
+                        if (effectiveM43 != null) {
+                            for ((tag, value) in m43ExifFields(effectiveM43)) exif.setAttribute(tag, value)
+                        } else {
+                            exif.setAttribute("Software", "AI Gallery photo editor")
+                            if (sourceM43 != null) {
+                                exif.setAttribute("ImageDescription", sourceM43)
+                                exif.setAttribute("UserComment", sourceM43)
+                            }
+                        }
                         exif.setAttribute("Orientation", "1")
                         exif.saveAttributes()
                     }

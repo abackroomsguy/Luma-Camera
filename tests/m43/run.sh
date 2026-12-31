@@ -24,3 +24,9 @@ java -jar "$out/m43-test.jar"
     "$root/tests/m43/FlashSafetyHostTest.kt" \
     -include-runtime -d "$out/flash-safety-test.jar"
 java -jar "$out/flash-safety-test.jar"
+"$kotlinc" \
+    "$root/shared/m43/src" \
+    "$root/ai-gallery/app/src/main/java/studio/luma/gallery/M43Edit.kt" \
+    "$root/tests/m43/M43GalleryIntegrationTest.kt" \
+    -include-runtime -d "$out/gallery-m43-test.jar"
+java -jar "$out/gallery-m43-test.jar"

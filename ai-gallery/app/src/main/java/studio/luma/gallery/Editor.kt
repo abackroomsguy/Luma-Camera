@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.exifinterface.media.ExifInterface
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -33,12 +34,18 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
 import org.json.JSONObject
+import luma.m43.M43Adjustments
+import luma.m43.M43Metadata
+import luma.m43.M43ProfileRegistry
+import luma.m43.M43Recipe
+import luma.m43.M43Style
 
 private data class PreviewRequest(
     val levels: Map<String, Float>,
     val cube: ColorCube?,
     val isReady: Boolean,
     val dragging: Boolean,
+    val m43: M43Recipe?,
 )
 
 private data class EditRecipe(
@@ -46,12 +53,14 @@ private data class EditRecipe(
     val lut: String = "",
     val style: PhotoStyle = PhotoStyle.AUTHENTIC,
     val strength: Float = .65f,
+    val m43: M43Recipe? = null,
 ) {
     fun json() = JSONObject()
         .put("levels", JSONObject(levels))
         .put("lut", lut)
         .put("style", style.key)
         .put("strength", strength.toDouble())
+        .put("m43", m43?.encode() ?: JSONObject.NULL)
         .toString()
 
     fun developedLevels() = style.blend(levels, strength)
@@ -65,6 +74,7 @@ private data class EditRecipe(
                 obj.optString("lut"),
                 PhotoStyle.lookup(obj.optString("style")),
                 obj.optDouble("strength", .65).toFloat().coerceIn(0f, 1f),
+                obj.optString("m43").takeIf { it.isNotEmpty() && it != "null" }?.let(M43Recipe::decode),
             )
         }
     }
@@ -89,6 +99,7 @@ private val sections =
         "Curves" to listOf("Master", "Red", "Green", "Blue"),
         "HSL" to listOf("Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Magenta"),
         "Looks" to listOf("Original", "Soft film", "Daylight", "Monochrome"),
+        "M43" to (listOf("Off") + M43Style.entries.map { it.label }),
     )
 
 @Composable
@@ -159,6 +170,8 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
     var section by rememberSaveable { mutableStateOf("Light") }
     var tool by rememberSaveable { mutableStateOf("Exposure") }
     var part by rememberSaveable { mutableStateOf("mid") }
+    var m43Adjustment by rememberSaveable { mutableStateOf("Contrast") }
+    var sourceIsM43 by remember(item.uri) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var exportOptions by remember { mutableStateOf(false) }
@@ -200,8 +213,9 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
         }
     }
     val developed = remember(recipe) { recipe.developedLevels() }
+    val effectiveM43 = if (sourceIsM43) null else recipe.m43
     val currentPreview by
-        rememberUpdatedState(PreviewRequest(developed, cube, loadedLut == recipe.lut, dragging))
+        rememberUpdatedState(PreviewRequest(developed, cube, loadedLut == recipe.lut, dragging, effectiveM43))
     LaunchedEffect(original) {
         val input = original ?: return@LaunchedEffect
         val small =
@@ -228,6 +242,7 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
                                     request.levels,
                                     request.cube,
                                     false,
+                                    request.m43,
                                 )
                             }
                     } catch (e: Exception) {
@@ -310,11 +325,23 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f))
             ToolRow {
                 sections.getValue(section).forEach { label ->
-                    val chosen = if (section == "Style") label == recipe.style.label else label == tool
+                    val chosen = when (section) {
+                        "Style" -> label == recipe.style.label
+                        "M43" -> if (label == "Off") recipe.m43 == null else recipe.m43?.style?.label == label
+                        else -> label == tool
+                    }
                     ToolChoice(label, chosen) {
+                        if (section == "M43" && sourceIsM43) return@ToolChoice
                         tool = label
                         if (section == "Style") {
                             commit(recipe.copy(style = PhotoStyle.entries.first { it.label == label }))
+                        }
+                        if (section == "M43") {
+                            if (label == "Off") commit(recipe.copy(m43 = null))
+                            else {
+                                val style = M43Style.entries.first { it.label == label }
+                                commit(recipe.copy(m43 = (recipe.m43 ?: M43Recipe()).copy(style = style)))
+                            }
                         }
                         if (section == "Looks") {
                             val levels =
@@ -400,6 +427,104 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
                         modifier = Modifier.weight(1f).semantics { contentDescription = "Style strength" },
                     )
                     Text("${(recipe.strength * 100).roundToInt()}%")
+                }
+            } else if (section == "M43") {
+                val current = recipe.m43
+                if (sourceIsM43) {
+                    Text(
+                        "This photograph already carries Luma M43 metadata. M43 is disabled to prevent double development; ordinary edits remain available.",
+                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    Text(
+                        "G7-inspired display-referred profiles, not a measured Panasonic RAW transform. Profile ${M43ProfileRegistry.VERSION}.",
+                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (!sourceIsM43 && current != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Slider(
+                            value = current.strength,
+                            onValueChange = {
+                                dragging = true
+                                recipe = recipe.copy(m43 = current.copy(strength = it))
+                            },
+                            onValueChangeFinished = {
+                                dragging = false
+                                commit(recipe)
+                            },
+                            valueRange = 0f..1f,
+                            modifier = Modifier.weight(1f).semantics { contentDescription = "M43 strength" },
+                        )
+                        Text("${(current.strength * 100).roundToInt()}%")
+                    }
+                    val adjustmentNames = listOf(
+                        "Contrast", "Saturation", "Sharpness", "Noise reduction",
+                        "Highlights", "Shadows", "Temperature", "Tint",
+                    )
+                    ToolRow {
+                        adjustmentNames.forEach { name ->
+                            ToolChoice(name, m43Adjustment == name) { m43Adjustment = name }
+                        }
+                    }
+                    fun adjustmentValue(a: M43Adjustments) = when (m43Adjustment) {
+                        "Contrast" -> a.contrast
+                        "Saturation" -> a.saturation
+                        "Sharpness" -> a.sharpness
+                        "Noise reduction" -> a.noiseReduction
+                        "Highlights" -> a.highlights
+                        "Shadows" -> a.shadows
+                        "Temperature" -> a.temperature
+                        else -> a.tint
+                    }
+                    fun withAdjustment(a: M43Adjustments, v: Float) = when (m43Adjustment) {
+                        "Contrast" -> a.copy(contrast = v)
+                        "Saturation" -> a.copy(saturation = v)
+                        "Sharpness" -> a.copy(sharpness = v)
+                        "Noise reduction" -> a.copy(noiseReduction = v)
+                        "Highlights" -> a.copy(highlights = v)
+                        "Shadows" -> a.copy(shadows = v)
+                        "Temperature" -> a.copy(temperature = v)
+                        else -> a.copy(tint = v)
+                    }
+                    val amount = adjustmentValue(current.adjustments)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Slider(
+                            value = amount,
+                            onValueChange = {
+                                dragging = true
+                                recipe = recipe.copy(
+                                    m43 = current.copy(
+                                        adjustments = withAdjustment(current.adjustments, it.coerceIn(-1f, 1f))
+                                    )
+                                )
+                            },
+                            onValueChangeFinished = {
+                                dragging = false
+                                commit(recipe)
+                            },
+                            valueRange = -1f..1f,
+                            modifier = Modifier.weight(1f).semantics {
+                                contentDescription = "M43 $m43Adjustment"
+                            },
+                        )
+                        Text("${(amount * 100).roundToInt()}")
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                        TextButton(
+                            onClick = {
+                                commit(recipe.copy(m43 = current.copy(adjustments = M43Adjustments())))
+                            }
+                        ) { Text("Reset M43 adjustments") }
+                    }
                 }
             } else if (section == "Looks")
                 ToolRow {
@@ -570,6 +695,7 @@ fun Editor(item: MediaItem, onBack: () -> Unit, onSaved: (Uri) -> Unit) {
                                             item.name,
                                             current.developedLevels(),
                                             filter,
+                                            if (sourceIsM43) null else current.m43,
                                             edge,
                                             EditFormat.valueOf(format),
                                             quality.roundToInt(),
