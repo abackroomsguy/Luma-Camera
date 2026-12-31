@@ -684,7 +684,7 @@ class CameraActivity : Activity() {
             lastMinimum=minimum
             dial.minimum=minimum
             val transitions=engine.lensTransitionZooms()
-            uiStops=(listOf(minimum)+stops.drop(1)+transitions).distinct().sorted().toFloatArray()
+            uiStops=(listOf(minimum)+stops.filter { it>minimum+.05f }+transitions).distinct().sorted().toFloatArray()
             dial.setStops(uiStops)
             presetGroup=-1
         }

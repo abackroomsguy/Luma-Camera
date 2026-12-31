@@ -63,8 +63,19 @@ class CameraEngine(
     private val writer = Executors.newSingleThreadExecutor()
     private val store = StillStore(context,captureDirectory)
     @Volatile private var inventory: LensInventory? = null
-    @Volatile private var desiredZoom = 0.6f
+    @Volatile private var desiredZoom = 1f
+    @Volatile private var desiredSettled = true
     @Volatile private var lens: Lens? = null
+    @Volatile private var routeModuleId: String? = null
+    @Volatile private var macroModuleId: String? = null
+    @Volatile private var activeModuleId: String? = null
+    @Volatile private var activePinnedId: String? = null
+    @Volatile private var activeOpenId: String? = null
+    @Volatile private var activeHalZoom: Float? = null
+    private var boundRoute: LensRoute? = null
+    private var macroController: MacroController? = null
+    @Volatile private var unavailableModules: Set<String> = emptySet()
+    @Volatile private var unavailableOpen: Set<String> = emptySet()
     private var switchRequestedAt = 0L
     @Volatile private var renderer: LensRenderer? = null
     @Volatile private var shutterNs: Long? = null
@@ -127,7 +138,7 @@ class CameraEngine(
     private var series: Series? = null
     private var rawImage: Image? = null
     private var rawResult: TotalCaptureResult? = null
-    private var activeZoom = 0.6f
+    private var activeZoom = 1f
     @Volatile private var zoomChangedLensAt = 0L
     private var lastRequestedRoute: String? = null
     private val reconcileZoom = Runnable { if (!released) reconcile() }
@@ -172,7 +183,7 @@ class CameraEngine(
         horizon.timing(0,0)
     }
 
-    internal fun supportsHorizonShutter():Boolean = selected()?.let(::supportsShutter) == true
+    internal fun supportsHorizonShutter():Boolean = selected()?.lens?.let(::supportsShutter) == true
 
     private fun supportsShutter(l:Lens):Boolean {
         // A55 omits the manual capability and request keys. Both rear IDs were
@@ -220,7 +231,9 @@ class CameraEngine(
 
     internal fun beginVideo(options: VideoOptions, portrait: Boolean, started: (Boolean) -> Unit, saved: (Uri?) -> Unit) = post {
         val current = renderer
-        if (clip != null || current == null || session == null || announce || series != null || selected()?.id != lens?.id) {
+        val active = selected()
+        if (clip != null || current == null || session == null || announce || series != null ||
+            active == null || !isActive(active)) {
             status("Wait for the camera before recording")
             ui.post { started(false) }
             return@post
@@ -323,7 +336,7 @@ class CameraEngine(
     }
 
     internal fun torchAllowed(): Boolean =
-        running && !released && session != null && series == null && selected()?.id == lens?.id &&
+        running && !released && session != null && series == null && selected()?.let(::isActive) == true &&
             hasFlash() && !flashSafety.automatedTest && flashSafety.thermalStatus < FlashSafetyInterlock.THERMAL_SEVERE
 
     internal fun flashSafetyDiagnostics(): String = flashSafety.diagnostics()
@@ -332,11 +345,23 @@ class CameraEngine(
     internal fun nativeCameraFps() = nativeFps
     internal fun droppedPreviewFrames() = previewDrops
     internal fun activeCameraId() = lens?.id
-    internal fun minimumZoom() = inventory?.minimumZoom() ?: .6f
+    internal fun minimumZoom() = inventory?.minimumZoom() ?: 0.1f
     internal fun lensTransitionZooms() = inventory?.transitionZooms() ?: emptyList()
-    internal fun lensLabel() = inventory?.label(lens) ?: ""
-    internal fun logicalZoom() = inventory?.logical != null
+    internal fun lensLabel() = selected()?.selection?.label ?: ""
+    internal fun logicalZoom() = inventory?.seamlessSupported == true
+    internal fun macroActive() = macroModuleId != null
     internal fun gpuName() = renderer?.gpu.orEmpty()
+
+    private fun selection(zoom: Float = desiredZoom, settled: Boolean = desiredSettled): LensRoute? =
+        inventory?.select(zoom, settled, routeModuleId, macroModuleId, unavailableModules, unavailableOpen)
+
+    private fun selected(): LensRoute? = selection()
+
+    private fun isActive(route: LensRoute): Boolean =
+        lens?.id == route.lens.id &&
+            activeModuleId == route.selection.moduleId &&
+            activePinnedId == route.selection.pinPhysicalId &&
+            activeOpenId == route.selection.openId
 
     private class Temporal(val options:ComputationalOptions) {
         val metadata=mutableMapOf<Long,Pair<Int,CaptureResult>>()
@@ -350,7 +375,7 @@ class CameraEngine(
         var lastComp:Int?=null
     }
 
-    private class Series(var n:Int,val raw:Boolean,val lens:Lens,val zoom:Float,val crop:Float,val jpegOrientation:Int,val sidecar:Boolean,val onSaved: ((CaptureBundle) -> Unit)?,
+    private class Series(var n:Int,val raw:Boolean,val lens:Lens,val zoom:Float,val crop:Float,val zoomRatio:Float?,val jpegOrientation:Int,val sidecar:Boolean,val onSaved: ((CaptureBundle) -> Unit)?,
                          val temporal:Temporal?,val requestedPlan:Boolean,val onReferenceSaved: ((Uri) -> Unit)?,
                          val developRaw:Boolean,val onRejected: ((CaptureRejection) -> Unit)?) {
         val dateTaken = System.currentTimeMillis()
@@ -399,7 +424,16 @@ class CameraEngine(
                 inventory=discovered
                 File(context.filesDir, "camera2-diagnostics.txt").writeText(characteristicReport)
             }
-            desiredZoom = desiredZoom.coerceAtLeast(minimumZoom())
+            if (inventory != null) {
+                unavailableModules = emptySet()
+                unavailableOpen = emptySet()
+                macroModuleId = null
+                routeModuleId = null
+                boundRoute = null
+                macroController = inventory?.createMacroController()?.also { it.reset(SystemClock.uptimeMillis()) }
+                lastRequestedRoute = null
+            }
+            desiredZoom = desiredZoom.coerceIn(minimumZoom(), POLICY_MAX_ZOOM)
             if (st != null) attach(st,w,h,d)
             reconcile()
         }
@@ -512,34 +546,24 @@ class CameraEngine(
 
     fun setZoom(value: Float, settle: Boolean = true) {
         if (!value.isFinite()) return
-        val requested = value.coerceIn(minimumZoom(),100f)
-        val route = inventory?.route(requested)?.id
-        if (route != lastRequestedRoute || settle) {
-            zoomChangedLensAt = if (settle) 0L else SystemClock.uptimeMillis()
-            lastRequestedRoute = route
-        }
+        val requested = value.coerceIn(minimumZoom(), POLICY_MAX_ZOOM)
         desiredZoom = requested
+        desiredSettled = settle
         camera.removeCallbacks(reconcileZoom)
         if (!released) camera.post(reconcileZoom)
     }
 
-    private fun selected() = inventory?.route(desiredZoom)
-    fun digitalCrop(): Float = selected()?.let { inventory?.crop(desiredZoom,it) } ?: 1f
-    fun navigationCrop(): Float = selected()?.let { inventory?.previewCrop(desiredZoom,it) } ?: 1f
-    fun fieldEquivalentMm(zoom: Float = desiredZoom): Float {
-        val db = inventory ?: return 0f
-        val where = zoom.coerceIn(db.minimumZoom(),100f)
-        val route = db.route(where) ?: return 0f
-        return db.equivalent(where,route)
-    }
-    fun exposureRange():IntRange = selected()?.c?.get(C.CONTROL_AE_COMPENSATION_RANGE)?.let { it.lower..it.upper } ?: 0..0
-    fun exposureStep():Float = selected()?.c?.get(C.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
-    fun isoRange():IntRange? = selected()?.takeIf { it.manual }?.c?.get(C.SENSOR_INFO_SENSITIVITY_RANGE)?.let { it.lower..it.upper }
-    fun timeRange():LongRange? = selected()?.takeIf { it.manual }?.c?.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let { it.lower..it.upper }
-    fun hasFlash():Boolean = selected()?.c?.get(C.FLASH_INFO_AVAILABLE) == true
-    fun hasRaw():Boolean = selected()?.raw != null && allowRaw
-    fun wbModes():IntArray = selected()?.c?.get(C.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf(R.CONTROL_AWB_MODE_AUTO)
-    fun maxFocusDiopters():Float = selected()?.takeIf { R.LENS_FOCUS_DISTANCE in it.c.availableCaptureRequestKeys }?.c?.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+    fun digitalCrop(): Float = selected()?.selection?.crop ?: 1f
+    fun navigationCrop(): Float = selected()?.selection?.previewCrop ?: 1f
+    fun fieldEquivalentMm(zoom: Float = desiredZoom): Float = inventory?.equivalentFocal(zoom) ?: 0f
+    fun exposureRange():IntRange = selected()?.lens?.c?.get(C.CONTROL_AE_COMPENSATION_RANGE)?.let { it.lower..it.upper } ?: 0..0
+    fun exposureStep():Float = selected()?.lens?.c?.get(C.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
+    fun isoRange():IntRange? = selected()?.lens?.takeIf { it.manual }?.c?.get(C.SENSOR_INFO_SENSITIVITY_RANGE)?.let { it.lower..it.upper }
+    fun timeRange():LongRange? = selected()?.lens?.takeIf { it.manual }?.c?.get(C.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let { it.lower..it.upper }
+    fun hasFlash():Boolean = selected()?.lens?.c?.get(C.FLASH_INFO_AVAILABLE) == true
+    fun hasRaw():Boolean = selected()?.lens?.raw != null && allowRaw
+    fun wbModes():IntArray = selected()?.lens?.c?.get(C.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf(R.CONTROL_AWB_MODE_AUTO)
+    fun maxFocusDiopters():Float = selected()?.lens?.takeIf { R.LENS_FOCUS_DISTANCE in it.c.availableCaptureRequestKeys }?.c?.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
     fun navigationFrame():Bitmap? = renderer?.navigation
     fun previewFrame(width:Int):Bitmap? {
         if (!preview.isAvailable || preview.width==0 || width<=0) return null
@@ -547,10 +571,12 @@ class CameraEngine(
     }
     fun cameraFps():Float = renderer?.fps ?: 0f
     fun diagnostics():String = buildString {
+        val active = selected()
         appendLine("Active ${lensLabel()} · Camera2 ID ${activeCameraId() ?: "—"} · requested ${desiredZoom}× · 35 mm equivalent framing ${fieldEquivalentMm().roundToInt()} mm")
-        lens?.let {
-            appendLine("Physical focal length ${it.focal} mm · application crop ${inventory?.crop(desiredZoom,it)}×")
-            appendLine("Camera2 session ${inventory?.cameraId(it)} · physically pinned ${inventory?.isPinned(it)==true}")
+        active?.let { route ->
+            val l = route.lens
+            appendLine("Physical focal length ${l.focal} mm · application crop ${route.selection.crop}× · preview crop ${route.selection.previewCrop}×")
+            appendLine("Camera2 session ${route.selection.openId} · physically pinned ${route.selection.pinPhysicalId != null} · seamless HAL zoom ${route.selection.halZoom ?: "unavailable"} · macro ${macroModuleId ?: "off"}")
         }
         appendLine("Preview ${cameraFps().roundToInt()} fps · measured ISO ${sensitivity ?: "—"} · exposure ${shutterNs ?: "—"} ns")
         appendLine("Last acquisition: $lastAcquisition")
@@ -561,7 +587,7 @@ class CameraEngine(
     fun setExposure(steps:Int) = post { ev=steps; repeatPreview() }
     internal fun setTorch(on:Boolean, result:((Boolean,TorchDecision)->Unit)?=null) = post {
         val decision = if (on && (!running || session == null || device == null ||
-                series != null || selected()?.id != lens?.id)) {
+                series != null || selected()?.let(::isActive) != true)) {
             disableTorch("camera unavailable for manual torch")
             TorchDecision.DENIED_DISABLED
         } else flashSafety.request(on, userInitiated = true, flashAvailable = hasFlash())
@@ -579,7 +605,19 @@ class CameraEngine(
     }
     fun setManual(iso:Int?,exposureNs:Long?) = post { this.iso=iso; time=exposureNs; repeatPreview() }
     fun setWhiteBalance(mode:Int) = post { wb=mode; repeatPreview() }
-    fun setFocusDistance(diopters:Float?) = post { focusDpt=diopters; focusArea=null; repeatPreview() }
+    fun setFocusDistance(diopters:Float?) = post {
+        if (diopters != null) clearMacro("Manual focus")
+        focusDpt=diopters; focusArea=null; repeatPreview()
+    }
+
+    private fun clearMacro(reason: String? = null) {
+        if (macroModuleId != null) {
+            macroModuleId = null
+            routeModuleId = null
+            if (reason != null) status(reason)
+            reconcile()
+        }
+    }
 
     private fun reconcile() {
         val db=inventory ?: return
@@ -589,15 +627,40 @@ class CameraEngine(
         val currentDevice=device
         val currentLens=lens
         if(currentDevice!=null && currentLens!=null && session!=null && configuredForComputational!=computationalEnabled) {
+            val route = boundRoute ?: return
             clearReaders()
-            try { configure(currentDevice,currentLens) } catch(e:Exception) { failed("Session: ${e.message}") }
+            try { configure(currentDevice,route) } catch(e:Exception) { routeFailed(route,"Session: ${e.message}") }
             return
         }
-        val wanted = selected()
-        if (wanted==null) {
-            closeCamera(); status("Required ${if (usesUltrawide(desiredZoom)) "ultrawide" else "main"} camera unavailable"); return
+        val controller = macroController
+        if (controller != null && macroModuleId != null) {
+            val decision = controller.onZoom(SystemClock.uptimeMillis(), desiredZoom, unavailableModules)
+            if (decision.changed) {
+                macroModuleId = decision.moduleId
+                routeModuleId = decision.moduleId
+            }
         }
-        if (lens?.id != wanted.id && (device!=null || opening)) {
+        val wanted = db.select(desiredZoom, desiredSettled, routeModuleId, macroModuleId, unavailableModules, unavailableOpen)
+        if (wanted==null) {
+            closeCamera(); status("No compatible rear camera available"); return
+        }
+        if (macroModuleId != null && wanted.selection.moduleId != macroModuleId) {
+            // The close-focus module became unavailable or was not selected.
+            macroModuleId = null
+            routeModuleId = null
+        }
+        val wantedModule = wanted.selection.moduleId
+        if (wantedModule != lastRequestedRoute || desiredSettled) {
+            zoomChangedLensAt = if (desiredSettled) 0L else SystemClock.uptimeMillis()
+            lastRequestedRoute = wantedModule
+        }
+        val bound = boundRoute
+        val bindingChanged = bound == null ||
+            bound.lens.id != wanted.lens.id ||
+            bound.selection.openId != wanted.selection.openId ||
+            bound.selection.pinPhysicalId != wanted.selection.pinPhysicalId ||
+            bound.selection.seamless != wanted.selection.seamless
+        if (bindingChanged && (device!=null || opening)) {
             val remaining = zoomChangedLensAt + 72 - SystemClock.uptimeMillis()
             if (remaining > 0) {
                 camera.removeCallbacks(reconcileZoom)
@@ -607,27 +670,46 @@ class CameraEngine(
             status("Switching lenses")
             switchRequestedAt=SystemClock.uptimeMillis()
             val opened=device
-            if (opened!=null && opened.id==db.cameraId(wanted)) {
+            if (opened!=null && opened.id==wanted.selection.openId) {
                 clearReaders()
                 prepareLens(wanted)
                 activeZoom=desiredZoom
-                val frameZoom=activeZoom
-                val frameCrop=db.previewCrop(frameZoom,wanted)
-                updateRenderer { it.crop=frameCrop; it.zoom=frameZoom }
-                try { configure(opened,wanted) } catch (e: Exception) { failed("Physical lens ${wanted.id}: ${e.message}") }
-            } else closeCamera(lensSwitch=true)
+                updateRenderer { it.crop=wanted.selection.previewCrop; it.zoom=activeZoom }
+                try { configure(opened,wanted) } catch (e: Exception) { routeFailed(wanted,"Lens ${wanted.lens.id}: ${e.message}") }
+            } else {
+                routeModuleId = wantedModule
+                closeCamera(lensSwitch=true)
+            }
             return
         }
-        activeZoom=desiredZoom
-        val frameZoom = activeZoom
-        val frameCrop = db.previewCrop(frameZoom,wanted)
-        updateRenderer { it.crop=frameCrop; it.zoom=frameZoom }
+        if (bound != null && !bindingChanged) {
+            activeZoom = desiredZoom
+            routeModuleId = wantedModule
+            activeModuleId = wantedModule
+            activeHalZoom = wanted.selection.halZoom
+            val halChanged = wanted.selection.seamless && bound.selection.halZoom != wanted.selection.halZoom
+            boundRoute = wanted
+            updateRenderer { it.crop=wanted.selection.previewCrop; it.zoom=activeZoom }
+            if (device!=null || opening || closing) {
+                if (halChanged && session != null) repeatPreview()
+                return
+            }
+        } else {
+            activeZoom = desiredZoom
+            updateRenderer { it.crop=wanted.selection.previewCrop; it.zoom=activeZoom }
+        }
         if (device!=null || opening || closing) return
         open(wanted)
     }
 
-    private fun prepareLens(l: Lens) {
-        lens=l
+    private fun prepareLens(route: LensRoute) {
+        lens=route.lens
+        boundRoute=route
+        routeModuleId=route.selection.moduleId
+        activeModuleId=route.selection.moduleId
+        activePinnedId=route.selection.pinPhysicalId
+        activeOpenId=route.selection.openId
+        activeHalZoom=route.selection.halZoom
         resetShutter()
         focusArea=null; focusLocked=false; allowRaw=true
         nativeFirst=0; repeats=0; nativeFps=0f
@@ -635,19 +717,23 @@ class CameraEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun open(l:Lens) {
+    private fun open(route: LensRoute) {
         opening=true
-        prepareLens(l)
+        prepareLens(route)
         val epoch=++generation
+        val openId=route.selection.openId
         try {
-            manager.openCamera(inventory!!.cameraId(l),object:CameraDevice.StateCallback(){
+            manager.openCamera(openId,object:CameraDevice.StateCallback(){
                 override fun onOpened(d:CameraDevice) {
                     opening=false
-                    if (epoch!=generation || released || !running || target==null || selected()?.id!=l.id) {
+                    val wanted = selected()
+                    if (epoch!=generation || released || !running || target==null ||
+                        wanted == null || wanted.selection.openId != d.id || wanted.lens.id != lens?.id) {
                         closing=true; d.close(); return
                     }
                     device=d
-                    try { configure(d,l) } catch (e:Exception) { failed("Session: ${e.message}") }
+                    val active = boundRoute ?: route
+                    try { configure(d,active) } catch (e:Exception) { routeFailed(active,"Session: ${e.message}") }
                 }
                 override fun onClosed(d:CameraDevice) {
                     closing=false
@@ -656,14 +742,48 @@ class CameraEngine(
                 }
                 override fun onDisconnected(d:CameraDevice) {
                     opening=false; d.close()
-                    if (epoch==generation) failed("Camera ${d.id} disconnected")
+                    if (epoch==generation) routeFailed(boundRoute ?: route,"Camera ${d.id} disconnected",openFailure=true)
                 }
                 override fun onError(d:CameraDevice,code:Int) {
                     opening=false; d.close()
-                    if (epoch==generation) failed("Camera ${d.id} error $code")
+                    if (epoch==generation) routeFailed(boundRoute ?: route,"Camera ${d.id} error $code",openFailure=true)
                 }
             },camera)
-        } catch(e:Exception) { opening=false; failed("Open ID ${l.id}: ${e.message}") }
+        } catch(e:Exception) {
+            opening=false
+            routeFailed(route,"Open ID $openId: ${e.message}",openFailure=true)
+        }
+    }
+
+    /**
+     * Retire a failed binding and route to the next available module instead of
+     * stopping the whole camera. Each physical module is attempted at most once
+     * per start until the user reopens the camera.
+     */
+    private fun routeFailed(route: LensRoute, reason: String, openFailure: Boolean = false) {
+        val db = inventory
+        if (openFailure) unavailableOpen = unavailableOpen + route.selection.openId
+        val key = if (route.selection.seamless) route.selection.openId else route.selection.moduleId
+        unavailableModules = unavailableModules + key
+        val controller = macroController
+        if (macroModuleId != null && routeModuleId == macroModuleId && controller != null) {
+            val decision = controller.markUnavailable(SystemClock.uptimeMillis(), desiredZoom,
+                routeModuleId ?: route.selection.moduleId, unavailableModules)
+            macroModuleId = decision.moduleId
+            routeModuleId = decision.moduleId
+        } else if (routeModuleId == route.selection.moduleId) {
+            routeModuleId = null
+        }
+        closeCamera()
+        runCatching { finishVideo() }.onFailure { Log.w("A55Camera", "Video cleanup after camera failure failed", it) }
+        val fallback = db?.select(desiredZoom, true, routeModuleId, macroModuleId, unavailableModules, unavailableOpen)
+        if (fallback != null && running) {
+            status("$reason · switching camera")
+            reconcile()
+        } else {
+            running = false
+            status(reason)
+        }
     }
 
     private fun failed(reason:String) {
@@ -703,6 +823,11 @@ class CameraEngine(
         val opened=device
         device=null
         lens=null
+        boundRoute=null
+        activeModuleId=null
+        activePinnedId=null
+        activeOpenId=null
+        activeHalZoom=null
         // Stop the old repeating torch request, then close the device even if
         // flushing or releasing one of its readers fails.
         // Closing the session already stops ordinary preview. Avoid a second HAL
@@ -723,7 +848,8 @@ class CameraEngine(
     }
 
     @Suppress("DEPRECATION")
-    private fun configure(d:CameraDevice,l:Lens) {
+    private fun configure(d:CameraDevice,route:LensRoute) {
+        val l=route.lens
         val current = checkNotNull(renderer)
         val p = onRenderer { current.connect(l.preview!!,l.orientation,
             l.c.get(C.SENSOR_INFO_TIMESTAMP_SOURCE)==C.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) }
@@ -754,13 +880,13 @@ class CameraEngine(
                 if (gen!=generation || d!==device || l!==lens || jpg!==jpeg) { s.close(); return }
                 session=s; announce=true
                 firstFramePending.set(inventory?.isPinned(l)!=true)
-                Log.i("A55Camera","session id=${l.id} device=${d.id} jpeg=$size preview=${l.preview} zoom=$activeZoom")
+                Log.i("A55Camera","session id=${l.id} device=${d.id} jpeg=$size preview=${l.preview} zoom=$activeZoom hal=${route.selection.halZoom}")
                 repeatPreview()
             }
             override fun onConfigureFailed(s:CameraCaptureSession) {
                 s.close()
                 if (gen!=generation || d!==device || l!==lens || jpg!==jpeg) return
-                retryConfiguration(d,l,"Camera ${l.id} rejected stream combination")
+                retryConfiguration(d,route,"Camera ${l.id} rejected stream combination")
             }
         }
         try {
@@ -770,11 +896,12 @@ class CameraEngine(
                     Executor { command -> camera.post(command) },callback))
             } else d.createCaptureSession(outputs,callback,camera)
         } catch(e:Exception) {
-            retryConfiguration(d,l,"Camera session: ${e.message}")
+            retryConfiguration(d,route,"Camera session: ${e.message}")
         }
     }
 
-    private fun retryConfiguration(d:CameraDevice,l:Lens,reason:String) {
+    private fun retryConfiguration(d:CameraDevice,route:LensRoute,reason:String) {
+        val l=route.lens
         if (yuvReader!=null) {
             val next=(yuvCandidateIndex[l.id] ?: 0)+1
             yuvCandidateIndex[l.id]=next
@@ -783,16 +910,16 @@ class CameraEngine(
         } else if (rawReader!=null) {
             allowRaw=false
             status("Optional RAW unavailable with this stream combination · preserving full JPEG")
-        } else { failed(reason);return }
+        } else { routeFailed(route,reason);return }
         clearReaders()
-        try { configure(d,l) } catch(e:Exception) { failed("Camera session: ${e.message}") }
+        try { configure(d,route) } catch(e:Exception) { routeFailed(route,"Camera session: ${e.message}") }
     }
 
     private fun request(device: CameraDevice, template: Int, lens: Lens): R.Builder =
         if (inventory?.isPinned(lens)==true) device.createCaptureRequest(template,setOf(lens.id))
         else device.createCaptureRequest(template)
 
-    private fun controls(b:R.Builder,l:Lens,allowTorch:Boolean=false) {
+    private fun controls(b:R.Builder,l:Lens,allowTorch:Boolean=false,zoomRatio:Float?=null) {
         b.set(R.CONTROL_MODE,R.CONTROL_MODE_AUTO)
         if (R.DISTORTION_CORRECTION_MODE_FAST in (l.c.get(C.DISTORTION_CORRECTION_AVAILABLE_MODES) ?: intArrayOf()))
             b.set(R.DISTORTION_CORRECTION_MODE,R.DISTORTION_CORRECTION_MODE_FAST)
@@ -826,6 +953,9 @@ class CameraEngine(
             R.FLASH_MODE_TORCH else R.FLASH_MODE_OFF)
         if (R.LENS_OPTICAL_STABILIZATION_MODE_ON in (l.c.get(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()))
             b.set(R.LENS_OPTICAL_STABILIZATION_MODE,R.LENS_OPTICAL_STABILIZATION_MODE_ON)
+        if (zoomRatio != null && R.CONTROL_ZOOM_RATIO in l.c.availableCaptureRequestKeys) {
+            l.zoomRange?.let { range -> b.set(R.CONTROL_ZOOM_RATIO,zoomRatio.coerceIn(range.lower,range.upper)) }
+        }
     }
 
     private val meter=object:CameraCaptureSession.CaptureCallback() {
@@ -852,13 +982,55 @@ class CameraEngine(
                 sourceWindow = timestamp; sourceFrameCount = 0
                 repeats=1; nativeFirst=timestamp
             }
+            updateMacro(result)
         }
     }
+
+    /**
+     * Feed Camera2 focus distance and AF state to the hysteretic macro
+     * controller. Switching is frozen during captures, video, manual focus,
+     * focus lock, exposure/focus metering and active pinch gestures so AE/AF
+     * stays stable while a frame sequence is being acquired.
+     */
+    private fun updateMacro(result: TotalCaptureResult) {
+        val controller = macroController ?: return
+        val db = inventory ?: return
+        if (!controller.hasCandidates || !desiredSettled) return
+        if (series != null || clip != null || announce || device == null || session == null) return
+        if (focusLocked || focusDpt != null || focusArea != null) return
+        val activeRoute = boundRoute ?: return
+        val activeMacro = macroModuleId
+        val mainId = db.main?.id
+        if (activeMacro == null && activeRoute.selection.moduleId != mainId) return
+        val effective = result.physicalCameraTotalResults[activeRoute.lens.id] ?: result
+        val phase = when (effective.get(CaptureResult.CONTROL_AF_STATE)) {
+            CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN,
+            CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> FocusPhase.SCANNING
+            CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED,
+            CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED -> FocusPhase.FOCUSED
+            CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED -> FocusPhase.FAILED
+            CaptureResult.CONTROL_AF_STATE_INACTIVE -> FocusPhase.INACTIVE
+            else -> FocusPhase.UNKNOWN
+        }
+        val focus = effective.get(CaptureResult.LENS_FOCUS_DISTANCE)
+        val decision = controller.update(SystemClock.uptimeMillis(), desiredZoom, focus, phase,
+            unavailableModules + unavailableOpen)
+        if (decision.changed) {
+            macroModuleId = decision.moduleId
+            routeModuleId = decision.moduleId
+            if (decision.moduleId != null) status("Macro camera · close focus")
+            else status("Macro camera released")
+            camera.post { if (!released && running) reconcile() }
+        }
+    }
+
     private fun repeatPreview(trigger:Boolean=false) {
         val d=device ?: return; val s=session ?: return; val l=lens ?: return
         try {
             val b=request(d,if(priority!=null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW,l)
-            b.addTarget(surface!!); controls(b,l,allowTorch=true)
+            val route = boundRoute
+            val zoomRatio = if (route?.selection?.seamless == true) route.selection.halZoom else null
+            b.addTarget(surface!!); controls(b,l,allowTorch=true,zoomRatio=zoomRatio)
             priority?.let { state ->
                 b.setTag(state)
                 b.set(R.CONTROL_AE_MODE,R.CONTROL_AE_MODE_OFF)
@@ -889,17 +1061,20 @@ class CameraEngine(
         } catch(e:Exception) {
             if (priority!=null && !torch) { rejectShutter(); return }
             // In particular, never leave the old TORCH request running when an
-            // OFF request could not be submitted. Camera closure is the fallback.
-            failed("Preview control: ${e.message}")
+            // OFF request could not be submitted. Camera closure is the fallback,
+            // and a rejected route falls back to the next optical module.
+            val route = boundRoute
+            if (route != null) routeFailed(route,"Preview control: ${e.message}")
+            else failed("Preview control: ${e.message}")
         }
     }
 
     fun focus(x:Float,y:Float,lock:Boolean=false) = post {
         val l=lens ?: return@post
         val a=l.c.get(C.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return@post
-        val db=inventory ?: return@post
-        val pinned=db.isPinned(l)
-        val z=db.previewCrop(activeZoom,l)
+        val route=boundRoute ?: return@post
+        val pinned=route.selection.pinPhysicalId != null
+        val z=route.selection.previewCrop * (route.selection.halZoom ?: 1f)
         val angle=(l.orientation-display+360)%360
         val rotated=angle%180!=0
         val stream=l.preview
@@ -975,7 +1150,10 @@ class CameraEngine(
                 onCaptureRejected: ((CaptureRejection) -> Unit)?=null, onSaved: ((CaptureBundle) -> Unit)? = null) {
         val accepted=!released && camera.post {
             val l=lens
-            if (released || session==null || device==null || l==null || jpeg==null || announce || selected()?.id!=l.id) {
+            val activeRoute=boundRoute
+            if (released || session==null || device==null || l==null || jpeg==null || announce ||
+                activeRoute==null || selected()?.let(::isActive)!=true ||
+                activeRoute.lens.id!=l.id) {
                 reject(onCaptureRejected,CaptureRejectionReason.UNAVAILABLE,"Camera is switching or unavailable")
                 return@post
             }
@@ -994,7 +1172,8 @@ class CameraEngine(
             val temporal=plan?.takeIf { yuvReader!=null && thermalStatus<android.os.PowerManager.THERMAL_STATUS_SEVERE &&
                 it.motion<=.68f }?.let(::Temporal)
             val b=Series(if(plan!=null) 1 else count.coerceIn(1,8),raw && rawReader!=null,l,activeZoom,
-                inventory!!.crop(activeZoom,l),(l.orientation+rotation+360)%360,metadataSidecar,onSaved,temporal,
+                activeRoute.selection.crop,if(activeRoute.selection.seamless) activeRoute.selection.halZoom else null,
+                (l.orientation+rotation+360)%360,metadataSidecar,onSaved,temporal,
                 plan!=null,onReferenceSaved,developRaw,onCaptureRejected)
             series=b
             submitStills(b,0 until b.n,0f)
@@ -1033,7 +1212,7 @@ class CameraEngine(
                         }
                     }
                     setTag(i)
-                    controls(this,b.lens,allowTorch=false)
+                    controls(this,b.lens,allowTorch=false,zoomRatio=b.zoomRatio)
                     if(!b.requestedPlan && b.n==1 && !b.raw && !torch && iso==null && time==null &&
                         videoOptions==null && b.lens.halZsl) {
                         set(R.CONTROL_ENABLE_ZSL,true)
@@ -1138,7 +1317,7 @@ class CameraEngine(
             try {
                 val preview=request(d,CameraDevice.TEMPLATE_PREVIEW,b.lens).apply {
                     addTarget(checkNotNull(surface))
-                    controls(this,b.lens)
+                    controls(this,b.lens,zoomRatio=b.zoomRatio)
                     set(R.CONTROL_AE_EXPOSURE_COMPENSATION,comp)
                 }.build()
                 var observed=0
@@ -1275,7 +1454,7 @@ class CameraEngine(
                     if(series!==b) return@post
                     series=null;reconcile()
                     status("Saved ${b.n} original${if (b.n==1) "" else "s"}")
-                    Log.i("A55Camera","capture id=${b.lens.id} logical=${inventory?.cameraId(b.lens)} verified=${b.physicalVerified} zoom=${b.zoom} crop=${b.crop} frames=${b.n} size=${b.lens.jpeg} durationMs=${SystemClock.elapsedRealtime()-b.started}")
+                    Log.i("A55Camera","capture id=${b.lens.id} session=${activeOpenId} verified=${b.physicalVerified} zoom=${b.zoom} crop=${b.crop} frames=${b.n} size=${b.lens.jpeg} durationMs=${SystemClock.elapsedRealtime()-b.started}")
                     ui.post { (b.onSaved ?: onCapture)(bundle) }
                 }
             } catch (e:Exception) { camera.post { if (series===b) abortSeries("Digital photo: ${e.message}") } }

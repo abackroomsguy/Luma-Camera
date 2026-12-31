@@ -294,6 +294,52 @@ private fun testMacroController() {
     check(gone.changed && gone.moduleId == null, "no candidate exits to main")
 }
 
+private fun testPrimaryIdAndMacroMetadata() {
+    // Numeric Camera2 IDs: primary rear is "0" even when an auxiliary module
+    // has more pixels and autofocus.
+    val main = core("0", 0.60f, 12_000_000L, af = true, minFocus = 9f)
+    val ultra = core("2", 0.30f, 50_000_000L, af = true, minFocus = 12f)
+    val tele = core("3", 1.80f, 48_000_000L, af = true, minFocus = 9f)
+    val p = LensPolicy(listOf(ultra, main, tele))
+    check(p.main?.id == "0", "lowest numeric rear ID is the main camera")
+    near(p.minimumZoom, 0.5f, 0.001f, "runtime ultrawide ratio")
+    check(p.transitionZooms().let { it.size == 2 && abs(it[1] - 3f) < .01f }, "numeric topology transitions")
+
+    // Physical member IDs of one logical group also use the primary member.
+    val parent = core("0", 0.60f, 12_000_000L, af = true, minFocus = 9f,
+        physicalIds = listOf("0", "2", "3"), zoomMin = 0.5f, zoomMax = 10f, logical = true)
+    val memberMain = core("0", 0.60f, 12_000_000L, af = true, minFocus = 9f)
+    val memberUltra = core("2", 0.30f, 50_000_000L, af = true, minFocus = 12f)
+    val memberTele = core("3", 1.80f, 48_000_000L, af = true, minFocus = 9f)
+    val grouped = LensPolicy(listOf(parent, memberUltra, memberTele, memberMain))
+    check(grouped.main?.id == "0", "primary member selected inside logical group")
+    check(grouped.logicalSeamlessSupported, "logical camera exposes seamless range")
+    near(grouped.select(1f)!!.halZoom!!, 1f, 0.001f, "logical 1x maps to main HAL zoom")
+
+    // A module without a truly closer focus capability must not be treated as macro.
+    val fixed = core("fixed", 0.6f, 12_000_000L, af = false, minFocus = 0f)
+    val marginal = core("marginal", 0.3f, 8_000_000L, minFocus = 3f)
+    val weak = LensPolicy(listOf(fixed, marginal))
+    check(weak.macroCandidates().isEmpty(), "no main focus metadata requires unambiguous close focus")
+    val closer = LensPolicy(listOf(
+        core("fixed", 0.6f, 12_000_000L, minFocus = 0f),
+        core("macro", 0.6f, 2_000_000L, minFocus = 25f),
+    ))
+    check(closer.macroCandidates().map { it.id } == listOf("macro"), "unambiguous close-focus module found")
+
+    // A failed main AF state together with a near focus distance is still
+    // evidence for a close subject; far failure and missing metadata are not.
+    val controller = MacroController(
+        listOf(dev.a55.lens.MacroModule("macro", 25f, 1f, true)), 10f,
+        enterDwellMs = 100, exitDwellMs = 100,
+    )
+    check(!controller.update(1000, 1f, 1f, FocusPhase.FAILED).changed, "far AF failure stays main")
+    val started = controller.update(2000, 1f, 8f, FocusPhase.FAILED)
+    check(!started.changed, "near AF failure starts dwell")
+    val entered = controller.update(2100, 1f, 8f, FocusPhase.FAILED)
+    check(entered.changed && entered.moduleId == "macro", "sustained near AF failure enters macro")
+}
+
 private fun testMacroFramingPreserved() {
     val main = core("main", 0.6f, 12_000_000L, af = true, minFocus = 10f)
     val ultra = core("ultra", 0.3f, 8_000_000L, minFocus = 20f)
@@ -314,6 +360,7 @@ fun main() {
     testLogicalWithoutWideRange()
     testMissingAndDegenerateTopology()
     testMacroController()
+    testPrimaryIdAndMacroMetadata()
     testMacroFramingPreserved()
     println("PASS camera lens policy host tests ($checks assertions)")
 }

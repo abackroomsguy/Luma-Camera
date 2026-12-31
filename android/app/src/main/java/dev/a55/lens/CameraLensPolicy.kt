@@ -564,7 +564,7 @@ internal class MacroController(
         val inRange = zoom >= zoomMin && zoom <= zoomMax
         val focus = focusDiopters
         val near = focus != null && focus.isFinite() && focus > 0f && focus >= threshold() &&
-            (phase == FocusPhase.FOCUSED || phase == FocusPhase.SCANNING)
+            (phase == FocusPhase.FOCUSED || phase == FocusPhase.SCANNING || phase == FocusPhase.FAILED)
         if (!inRange || !near || nowMs < cooldownUntil) {
             enterSince = 0L
             return MacroDecision(null, false, "")

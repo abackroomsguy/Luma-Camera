@@ -8,9 +8,7 @@ import android.view.View
 import kotlin.math.*
 
 internal const val GOLD = 0xFFFFCF39.toInt()
-internal val stops = floatArrayOf(.6f,1f,2f,3f,5f,10f,20f,30f,50f,100f)
 internal fun zoomText(z:Float) = when {
-    usesUltrawide(z) && z > MAIN_HANDOFF - .01f -> "1.99"
     z>=10f -> if(abs(z-z.roundToInt())<.05f) z.roundToInt().toString() else "%.1f".format(java.util.Locale.US,z)
     abs(z-z.roundToInt())<.005f -> z.roundToInt().toString()
     else -> "%.2f".format(java.util.Locale.US,z).trimEnd('0').trimEnd('.')
@@ -82,7 +80,7 @@ internal class Wheel(ctx:Context, private val changed:(Float)->Unit, private val
     private var lastX=0f
     private var downX=0f
     private var moved=false
-    var minimum=.6f
+    var minimum=1f
         set(value){ if (field != value) { field=value; rebuildTicks() } }
     private val d=resources.displayMetrics.density
     private val arcScale=.72

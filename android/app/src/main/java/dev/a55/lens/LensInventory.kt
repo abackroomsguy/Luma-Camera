@@ -4,6 +4,7 @@ import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics as C
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest as R
 import android.util.Size
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -17,13 +18,15 @@ internal class Lens(val id: String, val c: C) {
     val horizontalPower = sensor?.let { focal / it.width } ?: Float.NaN
     val equivalent = sensor?.let { focal * hypot(36f, 24f) / hypot(it.width, it.height) } ?: Float.NaN
     val orientation = c.get(C.SENSOR_ORIENTATION) ?: 0
+    val minFocusDiopters = c.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+    val afModes = c.get(C.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
     val jpegSizes = (streams.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty() +
         streams.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()).distinct()
     val jpeg = jpegSizes.maxByOrNull { area(it) }
     val raw = if (C.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps)
         streams.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { area(it) } else null
     val manual = C.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps
-    val halZsl = android.hardware.camera2.CaptureRequest.CONTROL_ENABLE_ZSL in c.availableCaptureRequestKeys &&
+    val halZsl = R.CONTROL_ENABLE_ZSL in c.availableCaptureRequestKeys &&
         (C.REQUEST_AVAILABLE_CAPABILITIES_PRIVATE_REPROCESSING in caps || C.REQUEST_AVAILABLE_CAPABILITIES_YUV_REPROCESSING in caps)
     val preview: Size? = jpeg?.let { best ->
         val available = streams.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
@@ -99,116 +102,105 @@ internal class Lens(val id: String, val c: C) {
     }
 }
 
+/** One selected camera binding plus the lens characteristics it runs on. */
+internal data class LensRoute(
+    val selection: PolicySelection,
+    /** Lens whose characteristics, streams and controls describe the active binding. */
+    val lens: Lens,
+    /** Optical module that provides the current field of view (may be null when unmapped). */
+    val module: Lens?,
+)
+
+/**
+ * Android adapter around the pure-Kotlin [LensPolicy]. Discovery reads every
+ * public camera and every physical member from Camera2, then classifies
+ * modules from their runtime focal length, sensor size, stream support and
+ * focus range. No device model or camera ID is special-cased.
+ */
 internal class LensInventory(private val manager: CameraManager) {
-    val devices = manager.cameraIdList.mapNotNull { id ->
+    val devices: List<Lens> = manager.cameraIdList.mapNotNull { id ->
         runCatching { Lens(id, manager.getCameraCharacteristics(id)) }.getOrNull()
     }
-    private val rear = devices.filter { it.c.get(C.LENS_FACING) == C.LENS_FACING_BACK &&
-        it.horizontalPower.isFinite() && it.jpeg != null && it.preview != null }
-    private val direct = rear.filter { it.c.physicalCameraIds.isEmpty() }
-    private val samsungA55 = android.os.Build.MODEL.startsWith("SM-A556",ignoreCase=true)
-    private val realme8FiveG = android.os.Build.MODEL.startsWith("RMX3241",ignoreCase=true) ||
-        android.os.Build.MODEL.equals("realme 8 5G",ignoreCase=true)
-    private val samsungS20Fe = android.os.Build.MODEL.uppercase(java.util.Locale.ROOT).let {
-        it.startsWith("SM-G780") || it.startsWith("SM-G781")
+    private val memberIds = devices.flatMap { it.c.physicalCameraIds.toList() }.distinct()
+    private val memberLenses: List<Lens> = memberIds.mapNotNull { id ->
+        devices.firstOrNull { it.id == id } ?: runCatching { Lens(id, manager.getCameraCharacteristics(id)) }.getOrNull()
     }
-    private val pixel10 = android.os.Build.MANUFACTURER.equals("Google",true) && android.os.Build.MODEL=="Pixel 10"
-    private val simulated=samsungA55 || pixel10
-    val logical = rear.filter { !samsungA55 && !realme8FiveG && it.c.physicalCameraIds.size > 1 }
-        .maxByOrNull { it.c.physicalCameraIds.size }
-    private val members = devices.flatMap { it.c.physicalCameraIds }.distinct().mapNotNull { id ->
-        runCatching { Lens(id,manager.getCameraCharacteristics(id)) }.getOrNull()
-    }.associateBy { it.id }
-    private val physical = logical?.c?.physicalCameraIds.orEmpty().mapNotNull { members[it] }.filter {
-        it.horizontalPower.isFinite() && it.jpeg!=null && it.preview!=null
-    }.sortedBy { it.horizontalPower }
-    val main = if (realme8FiveG) rear.maxByOrNull { it.jpeg!!.width.toLong() * it.jpeg.height }
-        else logical?.let { parent ->
-        physical.minByOrNull { abs(it.horizontalPower/parent.horizontalPower-1f) }
-    } ?: direct.maxByOrNull { it.jpeg!!.width.toLong() * it.jpeg.height } ?: logical ?: rear.firstOrNull()
-    val ultra = (if (logical!=null) physical.firstOrNull() else direct.minByOrNull { it.horizontalPower })
-        ?.takeIf { main != null && it.horizontalPower < main.horizontalPower * 0.8f }
-    val tele = if (logical!=null) physical.lastOrNull()?.takeIf {
-        main!=null && it.horizontalPower > main.horizontalPower*1.2f &&
-            it.horizontalPower/main.horizontalPower <= TELE_HANDOFF
-    } else null
-    // Distinct continuous-zoom routes, including intermediate and long telephoto modules.
-    // Exclude macro/depth-only and other auxiliary cameras that cannot supply these public streams.
-    private val candidates=(physical+direct).distinctBy { it.id }.filter {
-        C.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE in it.caps || it in physical
-    }.sortedBy { it.horizontalPower }
-    private val opticalRoutes=buildList<Lens> {
-        for(l in candidates) {
-            val previous=lastOrNull()
-            if(previous==null || l.horizontalPower/previous.horizontalPower>=1.08f) add(l)
-            else if(l.id==main?.id || (previous.id!=main?.id && l.jpeg!!.width>previous.jpeg!!.width)) {
-                removeAt(lastIndex);add(l)
-            }
+    private val lensById: Map<String, Lens> = (devices + memberLenses).associateBy { it.id }
+    private val policy = LensPolicy(lensById.values.map(::descriptor))
+    private val pinnedIds: Set<String> = policy.modules.filter { it.pinned }.map { it.id }.toSet()
+
+    private fun descriptor(lens: Lens): CameraDescriptor {
+        val c = lens.c
+        val zoom = lens.zoomRange
+        return CameraDescriptor(
+            id = lens.id,
+            facing = c.get(C.LENS_FACING) ?: -1,
+            physicalIds = c.physicalCameraIds.toList(),
+            power = lens.horizontalPower,
+            equivalentFocal = lens.equivalent,
+            jpegPixels = lens.jpeg?.let { it.width.toLong() * it.height } ?: 0L,
+            sensorArea = lens.sensor?.let { it.width * it.height } ?: 0f,
+            hasAf = lens.afModes.any { it != R.CONTROL_AF_MODE_OFF },
+            minFocusDiopters = lens.minFocusDiopters,
+            hasPreview = lens.preview != null,
+            hasJpeg = lens.jpeg != null,
+            zoomMin = zoom?.takeIf { R.CONTROL_ZOOM_RATIO in lens.c.availableCaptureRequestKeys }?.lower,
+            zoomMax = zoom?.takeIf { R.CONTROL_ZOOM_RATIO in lens.c.availableCaptureRequestKeys }?.upper,
+            logicalMultiCamera = C.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in lens.caps,
+            capabilities = lens.caps,
+        )
+    }
+
+    val main: Lens? get() = policy.main?.let { lensById[it.id] }
+    val ultra: Lens? get() = policy.widest?.let { lensById[it.id] }
+    val tele: Lens? get() = policy.teleModules.lastOrNull()?.let { lensById[it.id] }
+    val logical: Lens? get() = policy.main?.parentId?.let { lensById[it] }
+    val seamlessSupported: Boolean get() = policy.logicalSeamlessSupported
+
+    fun isPinned(lens: Lens?): Boolean = lens != null && lens.id in pinnedIds
+    fun minimumZoom(): Float = policy.minimumZoom
+    fun transitionZooms(): List<Float> = policy.transitionZooms()
+    fun equivalentFocal(zoom: Float): Float = policy.equivalentFocal(zoom)
+    fun macroCandidates(): List<MacroModule> = policy.macroCandidates()
+    fun mainMinFocusDiopters(): Float = policy.mainMinFocusDiopters()
+    fun createMacroController(): MacroController = MacroController(macroCandidates(), mainMinFocusDiopters())
+
+    /**
+     * Resolve the active camera binding for [zoom].
+     *
+     * [unavailable] contains failed optical module IDs (or a logical camera ID
+     * after a seamless HAL zoom rejection, which disables only seamless routing).
+     * [unavailableOpen] contains Camera2 device IDs that could not be opened at
+     * all, which also disables their pinned physical members.
+     */
+    fun select(
+        zoom: Float,
+        settled: Boolean = true,
+        currentModuleId: String? = null,
+        macroModuleId: String? = null,
+        unavailable: Set<String> = emptySet(),
+        unavailableOpen: Set<String> = emptySet(),
+    ): LensRoute? {
+        val blocked = if (unavailableOpen.isEmpty()) unavailable else {
+            unavailable + policy.modules.filter { m -> (m.parentId ?: m.id) in unavailableOpen }.map { it.id }
         }
-        if(isEmpty()) main?.let(::add)
-    }
-    private fun nativeRatio(l:Lens)=l.horizontalPower/(main?.horizontalPower ?: l.horizontalPower)
-    private val s20FeTeleRoutes = if(samsungS20Fe) opticalRoutes.filter { nativeRatio(it)>1.2f } else emptyList()
-    private val concurrent = runCatching { manager.concurrentCameraIds }.getOrDefault(emptySet())
-
-    fun isPinned(lens: Lens?) = lens != null && physical.any { it.id==lens.id }
-    fun cameraId(lens: Lens) = if (isPinned(lens)) logical!!.id else lens.id
-    fun minimumZoom(): Float = if (realme8FiveG) 1f
-        else if (samsungS20Fe && ultra!=null) .5f
-        else if (!simulated) opticalRoutes.firstOrNull()?.let(::nativeRatio) ?: 1f
-        else if (logical!=null && ultra!=null && main!=null) {
-        (ultra.horizontalPower/main.horizontalPower).coerceIn(.1f,1f)
-    } else if (ultra!=null) .6f else 1f
-    private fun s20FeHandoff(lens: Lens) = if (lens==s20FeTeleRoutes.firstOrNull()) 3f else nativeRatio(lens).coerceAtLeast(3f)
-
-    fun transitionZooms(): List<Float> = if (realme8FiveG) emptyList()
-        else if (samsungS20Fe) s20FeTeleRoutes.map(::s20FeHandoff)
-        else if (!simulated) opticalRoutes.drop(1).map(::nativeRatio) else buildList {
-        if (ultra!=null) add(MAIN_HANDOFF)
-        if (tele!=null) add(TELE_HANDOFF)
+        val rawSelection = policy.select(zoom, settled, currentModuleId, macroModuleId, blocked) ?: return null
+        if (!rawSelection.seamless && rawSelection.moduleId in blocked) return null
+        val lens = lensById[rawSelection.characteristicsId]
+            ?: lensById[rawSelection.moduleId]
+            ?: lensById[rawSelection.openId]
+            ?: return null
+        // Pinned physical streams can have a narrower native aspect than the
+        // preview; account for that only in preview/gesture coordinates.
+        val selection = if (rawSelection.pinPhysicalId != null)
+            rawSelection.copy(previewCrop = (rawSelection.crop * lens.previewWidthFraction).coerceAtLeast(1f))
+        else rawSelection
+        return LensRoute(selection, lens, lensById[selection.moduleId])
     }
 
-    fun route(z: Float): Lens? = if(realme8FiveG) main
-        else if(samsungS20Fe) {
-        if(z<1f) ultra ?: main else s20FeTeleRoutes.lastOrNull { s20FeHandoff(it)<=z } ?: main
-    }
-        else if(!simulated) opticalRoutes.lastOrNull { nativeRatio(it)<=z }
-        ?: opticalRoutes.firstOrNull() else when {
-        usesUltrawide(z) -> ultra ?: main
-        z >= TELE_HANDOFF && tele != null -> tele
-        else -> main
-    }
-    fun crop(z: Float, l: Lens): Float {
-        // Physical streams remain at 1×. Apply the same sensor-relative center crop
-        // in preview, recorded video and the developed JPEG.
-        val power = if (!samsungA55) main?.horizontalPower ?: l.horizontalPower
-            else ultra?.let { it.horizontalPower / .6f } ?: main?.horizontalPower ?: l.horizontalPower
-        return (z * power / l.horizontalPower).coerceAtLeast(1f)
-    }
-    fun previewCrop(z: Float, l: Lens): Float {
-        val crop = crop(z, l)
-        // Camera2 can center-crop a physical sensor to produce the configured preview aspect.
-        // The Pixel telephoto's 4:3 stream already magnifies its wider native still horizontally.
-        return if (isPinned(l)) (crop * l.previewWidthFraction).coerceAtLeast(1f) else crop
-    }
-
-    fun equivalent(z: Float,lens: Lens): Float {
-        // Report the horizontal field of view on a common main-sensor reference across modules.
-        val reference = main?.equivalent
-        return if (samsungS20Fe) lens.equivalent * crop(z,lens)
-        else if (!samsungA55 && reference != null) reference * z.coerceAtLeast(minimumZoom())
-        else lens.equivalent * crop(z,lens)
-    }
-
-    fun label(camera: Lens?): String = when {
-        camera == null -> ""
-        realme8FiveG -> "Main"
-        !simulated && nativeRatio(camera)<.93f -> "Ultrawide"
-        !simulated && nativeRatio(camera)>1.08f -> "Telephoto"
-        camera.id == ultra?.id -> "Ultrawide"
-        camera.id == tele?.id -> "Telephoto"
-        else -> "Main"
-    }
+    /** Key to mark unavailable when binding [route] fails. */
+    fun failureKey(route: LensRoute): String =
+        if (route.selection.seamless) route.selection.openId else route.selection.moduleId
 
     private fun extensions(id: String): String = runCatching {
         val c = manager.getCameraExtensionCharacteristics(id)
@@ -217,15 +209,11 @@ internal class LensInventory(private val manager: CameraManager) {
         }.ifEmpty { "none" }
     }.getOrDefault("unavailable")
 
-    fun report() = buildString {
+    fun report(): String = buildString {
         appendLine("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
         appendLine("Camera2 public IDs: ${devices.joinToString { it.id }}")
-        appendLine("Concurrent camera sets: $concurrent")
-        if (realme8FiveG) appendLine("Realme 8 5G route · main ${main?.id ?: "unavailable"} · digital zoom above 1×")
-        else if (samsungS20Fe) appendLine("S20 FE routes · ultrawide ${ultra?.id ?: "unavailable"} · main ${main?.id ?: "unavailable"} · telephoto ${s20FeTeleRoutes.joinToString { "${it.id} at ${s20FeHandoff(it)}× (native ${nativeRatio(it)}×)" }.ifEmpty { "unavailable" }}")
-        else if (!simulated) appendLine("Measured FOV routes from widest to longest: ${opticalRoutes.joinToString { "${it.id} at ${nativeRatio(it)}×" }}")
-        else if (logical != null) appendLine("Logical rear: ${logical.id} · pinned physical UW ${ultra?.id}; main ${main?.id}; tele ${tele?.id} · application zoom ${minimumZoom()}–100 · transfer points ${transitionZooms()} · HAL zoom range ${logical.zoomRange}")
-        else appendLine("Ultrawide: ${ultra?.id}; main: ${main?.id}. Threshold: ${MAIN_HANDOFF}×")
+        appendLine("Concurrent camera sets: ${runCatching { manager.concurrentCameraIds }.getOrDefault(emptySet())}")
+        append(policy.describe())
         appendLine("Lens facing 0 = front, 1 = back. Stabilization 0 = off, 1 = on. AF 0 = off, 1 = auto, 4 = continuous picture.")
         for (lens in devices) {
             appendLine()
@@ -233,7 +221,7 @@ internal class LensInventory(private val manager: CameraManager) {
             appendLine("Camera extensions ${extensions(lens.id)}")
             for (id in lens.c.physicalCameraIds.sorted()) {
                 appendLine("Physical member $id of logical ${lens.id}")
-                members[id]?.let { append(it.describe()) }
+                lensById[id]?.let { append(it.describe()) }
             }
         }
     }
