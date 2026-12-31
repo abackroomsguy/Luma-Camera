@@ -33,6 +33,10 @@ fi
 "$bt/apksigner" sign --ks "$work/debug.jks" --ks-pass pass:android --out "$work/probe.apk" "$work/aligned.apk"
 exec 9>>"$LUMA_ADB_LOCK"
 flock -x 9
+[[ "$(adb -s "$ADB_SERIAL" shell getprop ro.product.model | tr -d '\r')" == SM-A556B ]] || {
+    echo "Only the authorized SM-A556B is supported for device tests." >&2
+    exit 2
+}
 adb -s "$ADB_SERIAL" install -r -t "$work/probe.apk"
 adb -s "$ADB_SERIAL" shell am instrument -w studio.luma.gallery.editortest/studio.luma.gallery.EditorProbe | tee "$work/instrumentation.txt"
 grep -q 'All editor assertions passed' "$work/instrumentation.txt"

@@ -2,9 +2,9 @@
 
 ## Installation and operation
 
-Run `desktop/install-arch.sh` from the project directory on an Arch workstation with an NVIDIA driver and `uv`. It installs into `desktop/.venv`, downloads the two pinned model files into `desktop/models`, verifies their hashes and runs a CUDA arithmetic check. The project was tested with an RTX 5070, compute capability 12.0, driver 620.85.02 and PyTorch 2.11.0+cu128. Run `desktop/download-models.py` to verify or reacquire the checkpoints.
+Run `desktop/install-arch.sh` from the project directory on an Arch workstation with an NVIDIA driver and `uv`. It installs into `desktop/.venv`, downloads the two pinned model files into `desktop/models`, verifies their hashes and runs a CUDA arithmetic check. The reference measurements below were recorded with an NVIDIA RTX 5070, compute capability 12.0 and PyTorch 2.11.0+cu128. Run `desktop/download-models.py` to verify or reacquire the checkpoints.
 
-Run `desktop/start.sh serve --host 192.168.0.18` with this workstation's private LAN address. The app uses DNS-SD service type `_vivocam._tcp` and port 8743. It also accepts a manual address. The server binds to the specified interface. Run `desktop/start.sh pair-code` in a second terminal and enter the printed fingerprint and code in the app. Each code lasts five minutes, permits eight attempts and can be redeemed once. The Android client checks the exact certificate digest before sending credentials and stores its token encrypted with an Android Keystore key.
+Run `desktop/start.sh serve --host <desktop-lan-address>` with an address reachable from the phone (use `127.0.0.1` with an ADB reverse tunnel for USB-only testing). The app uses DNS-SD service type `_vivocam._tcp` and port 8743. It also accepts a manual address. The server binds to the specified interface. Run `desktop/start.sh pair-code` in a second terminal and enter the printed fingerprint and code in the app. Each code lasts five minutes, permits eight attempts and can be redeemed once. The Android client checks the exact certificate digest before sending credentials and stores its token encrypted with an Android Keystore key.
 
 The default state directory is `~/.local/state/a55-camera`. This holds the TLS identity, hashed phone tokens, SQLite job records and temporary job files. Protect and retain this directory to preserve pairing. `desktop/start.sh revoke-all` invalidates saved phone tokens and pending codes. `A55_STATE`, `A55_HOST`, `A55_PORT` and `A55_MODELS` override defaults. Generated results and abandoned partial transfers expire after 24 hours. Original frames are retained on the phone and removed from the server after processing. Reopening the app resumes its on-device queue.
 
@@ -12,10 +12,10 @@ The optional [user service](a55-camera.service) is provided for login startup. C
 
 ```ini
 A55_DESKTOP=/absolute/path/to/checkout/desktop
-A55_HOST=192.168.0.18
+A55_HOST=<desktop-lan-address>
 ```
 
-If the transient test service is still running, stop it during an idle period with `systemctl --user stop a55-lens-desktop.service`. Then run `systemctl --user daemon-reload` and `systemctl --user enable --now a55-camera.service`. The user service uses the same default state. Inspect logs with `journalctl --user -u a55-camera.service`.
+Then run `systemctl --user daemon-reload` and `systemctl --user enable --now a55-camera.service`. The user service uses the same default state. Inspect logs with `journalctl --user -u a55-camera.service`.
 
 ## Pipeline
 
@@ -47,13 +47,13 @@ All processing routes require a phone-scoped bearer token over TLS. The phone pi
 
 The server accepts 1–8 JPEGs, up to 40 MiB and 52 megapixels per frame, and 256 MiB per transfer. The app sends original JPEGs. DNG acquisition on capable phones is a local archival path. With a complete upload, jobs can restart from their saved originals after an interrupted desktop process. An interruption during the older single-request upload requires the client to resubmit. Preview uses a one-frame latest buffer, yields to still jobs, and blends only stable pixels with the previous output to limit flicker.
 
-## Measurements from the RTX 5070
+## Reference measurements
 
 In the reproducible 4000×3000 three-frame synthetic burst at a digital crop of 5, PyTorch pipeline times on the second run were **106 ms OFF**, **5.08 s NATURAL** and **1.56 s EXTREME**. These measurements include desktop decoding through JPEG encoding. The fixture has known translations; use real subject bursts to evaluate quality separately. [Raw pipeline benchmark](../docs/evidence/desktop-pipeline.jsonl)
 
-The TLS acceptance test processed a real 4080×3060 A55 source, checked the full-resolution JPEG results and EXIF, tested pairing-code replay, cross-device isolation, duplicate submission, cancellation and burst blur rejection. It exercised the staged upload with TensorRT. The WSS test used seven measured frames after warm-up at 256×192 input and 512×384 output on desktop loopback. Full timings are in the report. [TLS and GPU measurements](../docs/evidence/desktop-gpu.json) · [TensorRT numeric comparisons](../docs/evidence/desktop-tensorrt.json)
+The TLS acceptance test processed a real 4080×3060 camera source, checked the full-resolution JPEG results and EXIF, tested pairing-code replay, cross-domain isolation, duplicate submission, cancellation and burst blur rejection. It exercised the staged upload with TensorRT. The WSS test used seven measured frames after warm-up at 256×192 input and 512×384 output on desktop loopback. Full timings are in the report. [TLS and GPU measurements](../docs/evidence/desktop-gpu.json) · [TensorRT numeric comparisons](../docs/evidence/desktop-tensorrt.json)
 
-Over Wi-Fi the paired SM-A556B submitted three original frames per job. The 5× main-camera burst selected by the user for EXTREME with SwinIR took 8.38 s of desktop processing including model initialization, and produced a 3060×4080 JPEG. A subsequent, more tightly cropped burst on the same model took 733 ms. [Phone job metadata](../docs/evidence/phone-wifi.json)
+Over Wi-Fi a paired SM-A556B submitted three original frames per job. The 5× main-camera burst selected by the user for EXTREME with SwinIR took 8.38 s of desktop processing including model initialization, and produced a 3060×4080 JPEG. A subsequent, more tightly cropped burst on the same model took 733 ms. [Phone job metadata](../docs/evidence/phone-wifi.json)
 
 ## Luma Signature photographic development
 
@@ -142,10 +142,10 @@ Install the updated requirements, existing SwinIR weights and run `desktop/.venv
 
 ```sh
 desktop/start.sh serve --host 127.0.0.1 --port 18743
-flock -o /tmp/a55-adb.lock adb -s RZCX90L84PH reverse --no-rebind tcp:18743 tcp:18743
+flock -o /tmp/a55-adb.lock adb -s "$LUMA_TEST_SERIAL" reverse --no-rebind tcp:18743 tcp:18743
 desktop/start.sh pair-qr --address 127.0.0.1:18743
 ```
 
 Recreate the reverse tunnel after a USB reconnect. In Settings → Paired desktop, scan the QR. For a Luma main-camera zoom photo in recent shots choose Enhance → Zoom studio → Describe subject. This uploads the first uncropped original over authenticated TLS. SmolVLM examines the full main frame, half the recorded digital crop factor (minimum 1×), and the chosen crop from that exposure. At very high zoom these can contain very few real pixels. The caption may be wrong. Correct it or add context before choosing Restore with SwinIR. This sends the original frame set and note to the paired server. Explicit style words and recognized subjects select a grade. For unresolved notes the model can choose from supported profiles. The note guides grading, without text-to-image synthesis. SwinIR can infer detail. Use Hold for original to compare.
 
-Run `TEST_GUIDED=1 tests/development/run.sh RZCX90L84PH` to exercise a generated chart on an isolated client and server. In desktop/ run `LUMA_GPU_TEST=1 .venv/bin/python -m unittest test_zoom_guide test_server test_signature test_raw` for the GPU and regression suite.
+Run `TEST_GUIDED=1 tests/development/run.sh "$LUMA_TEST_SERIAL"` (after exporting `LUMA_TEST_SERIAL` for the authorized SM-A556B) to exercise a generated chart on an isolated client and server. In desktop/ run `LUMA_GPU_TEST=1 .venv/bin/python -m unittest test_zoom_guide test_server test_signature test_raw` for the GPU and regression suite.

@@ -16,9 +16,8 @@ from server import Store
 
 work = Path(sys.argv[1])
 serials = sorted(set(sys.argv[2:]))
-locks = {"U8JFKR59FMIBRG5P": "/tmp/realme8-adb.lock", "59101FDCR000CT": "/tmp/luma-pixel-adb.lock", "RZCX90L84PH": "/tmp/a55-adb.lock"}
-if not serials or not set(serials).issubset(locks):
-    sys.exit("Pass the serial(s) of the connected test phones.")
+if len(serials) != 1:
+    sys.exit("Pass the serial of one authorized SM-A556B.")
 state = work/"state"
 state.mkdir(mode=0o700)
 store = Store(state)
@@ -28,9 +27,11 @@ def device(serial,*args):
     return subprocess.check_output(["adb","-s",serial,*args],text=True).strip()
 
 with ExitStack() as stack:
-    for serial in serials:
-        guard = stack.enter_context(open(locks[serial],"a"))
-        fcntl.flock(guard,fcntl.LOCK_EX)
+    guard = stack.enter_context(open("/tmp/a55-adb.lock","a"))
+    fcntl.flock(guard,fcntl.LOCK_EX)
+    model = subprocess.check_output(["adb","-s",serials[0],"shell","getprop","ro.product.model"],text=True).strip()
+    if model != "SM-A556B":
+        sys.exit("Only the authorized SM-A556B is supported for device tests.")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]

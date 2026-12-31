@@ -39,5 +39,5 @@ Run from the root using the JDK and Android cache configured for the camera buil
 ```sh
 tests/fusion/run.sh host /tmp/luma-chart
 desktop/.venv/bin/python tests/fusion/comparison.py /tmp/luma-chart /tmp/luma-chart.png
-tests/fusion/run.sh RZCX90L84PH
+tests/fusion/run.sh device
 ```

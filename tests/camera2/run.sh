@@ -21,15 +21,10 @@ zip -q -0 base.apk classes.dex
 "$bt/zipalign" -f 4 base.apk aligned.apk
 "$bt/apksigner" sign --ks "$key" --ks-pass pass:android --out probe.apk aligned.apk
 # Keep install, launches, and measurements exclusive across projects.
-serial=${LUMA_TEST_SERIAL:-RZCX90L84PH}
-case "$serial" in
-    RZCX90L84PH) lock=/tmp/a55-adb.lock ;;
-    59101FDCR000CT) lock=/tmp/luma-pixel-adb.lock
-        [[ ${1:-} == --benchmark ]] || { echo "Use the physical-routing probe for Pixel still tests."; exit 2; } ;;
-    *) echo "No exclusive test lock configured for this serial" >&2; exit 2 ;;
-esac
-exec 9>"$lock"
+serial=${LUMA_TEST_SERIAL:?Set LUMA_TEST_SERIAL to the authorized SM-A556B serial}
+exec 9>/tmp/a55-adb.lock
 flock -x 9
+[[ $(adb -s "$serial" shell getprop ro.product.model | tr -d '\r') == SM-A556B ]] || { echo "Only the authorized SM-A556B is supported" >&2; exit 2; }
 adb -s "$serial" install -r -g probe.apk
 if [[ ${1:-} == --benchmark ]]; then
     adb -s "$serial" shell am start -S -W -n dev.a55.probe/.Probe --ez benchmark true --ez fixed "${2:-false}"
@@ -62,10 +57,13 @@ import re
 from pathlib import Path
 lines = Path("device.log").read_text()
 captures = re.findall(r"A55Probe: result zoom=([\d.]+) id=(\d+) crop=[\d.]+ originals=(\d+)", lines)
-expected = [("0.6","2","1"), ("1.0","2","1"), ("1.99","2","3"), ("2.0","0","1"), ("10.0","0","1"), ("100.0","0","1"), ("1.99","2","1"), ("0.6","2","1")]
+# Runtime policy anchors 1.0x on the main rear camera (ID 0 on the authorized
+# A55); below 1x it selects the ultrawide (ID 2). This checks the generated
+# probe's observed behavior against that topology, not hardcoded app logic.
+expected = [("0.6","2","1"), ("1.0","0","1"), ("1.99","0","3"), ("2.0","0","1"), ("10.0","0","1"), ("100.0","0","1"), ("1.99","0","1"), ("0.6","2","1")]
 assert captures == expected, (captures, expected)
 resume = re.search(r"RESUME fps=([\d.]+)", lines)
 assert resume and float(resume[1]) > 0, "No rendered frames after camera restart"
 assert "VIDEO_PASS size=1280x720" in lines, "Video recording did not pass"
-print("SM-A556B routing, stills, restart and video passed.")
+print("Authorized A55 routing, stills, restart and video passed.")
 PY

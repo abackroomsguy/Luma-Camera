@@ -1,0 +1,12 @@
+{
+  "device": "SM-A556B",
+  "model": "opencv",
+  "original_untouched": true,
+  "source_sha256": "620d6f8738dd5312f6958e2e7b22a97a1a8928fec9d357b8a1366314f8b2ba5b",
+  "output_resolution": [
+    271,
+    193
+  ],
+  "json_downloaded": true,
+  "desktop_processing_seconds": 0.055362325998430606
+}

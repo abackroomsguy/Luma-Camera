@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Only a dedicated EXTRA_OUTPUT URI is granted to the stock Camera capture activity.
 set -euo pipefail
-serial=RZCX90L84PH
+serial=${LUMA_TEST_SERIAL:?Set LUMA_TEST_SERIAL to the authorized SM-A556B serial}
 root=${LUMA_PROJECT:-$(cd "$(dirname "$0")/../.." && pwd)}
 tests=$(cd "$(dirname "$0")" && pwd)
 out=${1:?Pass a result JSON path}
@@ -24,7 +24,7 @@ zip -q -0 base.apk classes.dex
 exec 9>/tmp/a55-adb.lock
 flock -x 9
 device() { adb -s "$serial" "$@"; }
-[[ $(device shell getprop ro.product.model | tr -d '\r') == SM-A556B ]]
+[[ $(device shell getprop ro.product.model | tr -d '\r') == SM-A556B ]] || { echo "Only the authorized SM-A556B is supported" >&2; exit 2; }
 device install -r -g test.apk
 cleanup() {
     device shell am force-stop dev.luma.stockprobe >/dev/null || true

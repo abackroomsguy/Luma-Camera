@@ -27,9 +27,10 @@ zip -q -0 base.apk classes.dex
     tail -n 5 /tmp/android-device.log || true
     activity=${1:-Recording}
     [[ "$activity" == Recording || "$activity" == Probe ]]
-    phone() { adb -s RZCX90L84PH "$@"; }
-    record() { printf '%s Luma shutter RZCX90L84PH %s\n' "$(date -Is)" "$*" >> /tmp/android-device.log; }
-    [[ "$(phone shell getprop ro.product.model | tr -d '\r')" == SM-A556B ]]
+    serial=${LUMA_TEST_SERIAL:?Set LUMA_TEST_SERIAL to the authorized SM-A556B serial}
+    phone() { adb -s "$serial" "$@"; }
+    record() { printf '%s Luma shutter %s %s\n' "$(date -Is)" "$serial" "$*" >> /tmp/android-device.log; }
+    [[ "$(phone shell getprop ro.product.model | tr -d '\r')" == SM-A556B ]] || { echo "Only the authorized SM-A556B is supported" >&2; exit 2; }
     phone shell pm path dev.luma.shutterprobe || true
     if phone shell dumpsys window policy | grep 'showing=true' >/dev/null; then echo 'Phone locked'; exit 1; fi
     record "Install isolated exposure probe, camera permission, launch $activity on both rear lenses, remove only test clips"

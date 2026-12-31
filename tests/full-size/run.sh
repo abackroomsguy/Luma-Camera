@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The probe generates its chart and JPEG in its own cache and requests no device permissions.
 set -euo pipefail
-serial=RZCX90L84PH
+serial=${LUMA_TEST_SERIAL:?Set LUMA_TEST_SERIAL to the authorized SM-A556B serial}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cache=${A55_TOOLS:-"$root/.tools"}
 key=${A55_SIGNING_KEY:-"$root/.private/device-build.jks"}
@@ -20,7 +20,7 @@ zip -q -0 base.apk classes.dex
 exec 9>/tmp/a55-adb.lock
 flock -x 9
 device() { adb -s "$serial" "$@"; }
-[[ $(device shell getprop ro.product.model | tr -d '\r') == SM-A556B ]]
+[[ $(device shell getprop ro.product.model | tr -d '\r') == SM-A556B ]] || { echo "Only the authorized SM-A556B is supported" >&2; exit 2; }
 device install -r test.apk
 device shell am start -S -W -n dev.luma.fullsizeprobe/.FullSizeProbe
 pid=$(device shell pidof dev.luma.fullsizeprobe | tr -d '\r')

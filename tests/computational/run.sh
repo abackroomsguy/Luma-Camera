@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the release DEX in a separate package so user settings, pairing and photos remain isolated.
 set -euo pipefail
-serial=RZCX90L84PH
+serial=${LUMA_TEST_SERIAL:?Set LUMA_TEST_SERIAL to the authorized SM-A556B serial}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cache=${A55_TOOLS:-"$root/.tools"}
 if [[ -n ${JAVA_HOME:-} ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
@@ -30,7 +30,7 @@ sign test-base.apk test.apk
 exec 9>/tmp/a55-adb.lock
 flock -x 9
 device() { adb -s "$serial" "$@"; }
-[[ $(device shell getprop ro.product.model | tr -d '\r') == SM-A556B ]]
+[[ $(device shell getprop ro.product.model | tr -d '\r') == SM-A556B ]] || { echo "Only the authorized SM-A556B is supported" >&2; exit 2; }
 device install -r isolated.apk
 device shell pm grant dev.luma.comptest android.permission.CAMERA
 device install -r test.apk

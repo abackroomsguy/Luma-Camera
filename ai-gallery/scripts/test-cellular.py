@@ -39,6 +39,11 @@ def main():
         sqlite3.connect(state / "service.sqlite") as db,
     ):
         fcntl.flock(lock, fcntl.LOCK_EX)
+        model = subprocess.check_output(
+            ["adb", "shell", "getprop", "ro.product.model"], text=True
+        ).strip()
+        if model != "SM-A556B":
+            raise RuntimeError("Only the authorized SM-A556B is supported for device tests.")
         subprocess.run(["adb", "install", "-r", "-t", str(apk)], check=True)
         try:
             db.execute("INSERT INTO phones VALUES (?)", (owner,))
@@ -72,7 +77,7 @@ def main():
                     json.dumps(
                         {
                             "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
-                            "device": "SM-A556B",
+                            "device": model,
                             "transport": "Android TRANSPORT_CELLULAR, network-specific DNS and sockets",
                             "external_port": int(address.rsplit(":", 1)[1]),
                             "verified": [

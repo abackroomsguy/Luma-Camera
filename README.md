@@ -1,67 +1,182 @@
-# Luma Camera
+# Luma Camera and Luma Gallery
 
-Luma Camera is a native Kotlin still and video camera with a Vivo-inspired viewfinder, a curved zoom wheel and an optional paired desktop processor. On the Galaxy A55 the ultrawide stays active from 0.6× to below 2× and the main camera takes over at 2× through 100×. Luma reads the available Camera2 streams, physical focal lengths and calibration from the device. [Acquisition and device profiles](docs/computational-acquisition.md)
+Luma Camera is a native Kotlin Camera2 still and video camera with a
+Vivo-inspired viewfinder, a curved zoom wheel, on-device computational
+photography and an optional paired desktop processor. Luma Gallery is a
+companion Android gallery/editor and desktop restoration service.
 
-**Settings → Computational photography** controls the still pipeline. Smart is the default for new installations. Choose Instant for a single frame, Smart for adaptive local development, Maximum for a longer burst when the scene permits, or Desktop Ultra for local capture with optional asynchronous desktop processing. Development retains the original and saves a separate JPEG. [Processing, measurements and limitations](docs/computational-photography.md)
+Both apps are built around runtime capability discovery. No camera ID, lens
+role, focal length or sensor profile is hardcoded: Luma reads Camera2
+characteristics, selects a main camera, classifies additional rear modules by
+their measured field-of-view ratio, and degrades gracefully when a camera is
+missing, permission is denied, a stream is unsupported or a device disconnects.
 
-## Use the camera
+## Camera highlights
 
-Install [the signed APK](builds/a55-lens.apk), open **Luma Camera** and grant camera access. On the authorized A55, `flock /tmp/a55-adb.lock adb -s RZCX90L84PH install -r builds/a55-lens.apk` updates an existing installation signed by this checkout's local key. Photos are retained during an update.
+- **Runtime lens topology:** `1.0×` always means the selected main camera.
+  Ultrawide, telephoto and macro candidates are derived from runtime focal
+  length/sensor geometry, available streams and minimum focus distance.
+- **Continuous zoom:** framing is preserved across optical switches by cropping
+  each module relative to the main camera. Logical multi-camera devices can use
+  Camera2 seamless zoom when the advertised range covers the optical widest
+  lens; otherwise Luma pins physical streams and falls back to digital zoom.
+- **Automatic macro:** a discovered close-focus module is only selected after
+  sustained close-focus AF evidence (with hysteresis, dwell and cooldown), and
+  only when it advertises a genuinely closer focus distance than the main
+  camera. An auxiliary camera is never assumed to be macro.
+- **Computational photography:** Instant, Smart, Maximum and Desktop Ultra
+  still modes; optional multi-frame YUV fusion, local Signature development,
+  on-device GL preview restoration, burst capture and RAW/DNG handoff where the
+  device actually advertises RAW output. On the tested SM-A556B,
+  Camera2 exposes neither `RAW_SENSOR` nor manual sensor controls; those paths
+  stay gated on runtime capabilities.
+- **Luma M43 styles:** a shared G7-inspired Photo Style family used in the
+  camera preview/export and in Luma Gallery. Built-in styles are documented
+  visual approximations, not measured Panasonic color matrices. They operate
+  on display-referred ISP output only, preserve originals, write separate
+  derivatives and refuse double application via EXIF markers. See
+  [Luma M43 status and limitations](docs/m43-progress.md).
+- **Video:** H.264 recording with pause/resume, 720p/1080p, optional microphone
+  audio, zebra/false-color exposure guides, horizon lock and an optional
+  horizon shutter priority controller on supported devices.
 
-- Tap a zoom value, pinch in the viewfinder, or open the circular dial to the right of the shutter. Drag the dial for continuous framing or tap a marked preset. The inset from 10× shows the wider scene. The focal-length readout describes equivalent framing. EXIF on a digital derivative records the actual lens and digital crop.
-- Tap to focus and meter. Drag vertically for exposure compensation. The main lens supports autofocus and the ultrawide has fixed focus. **Pro** exposes controls according to Camera2 capabilities. The A55 rear cameras advertise JPEG and burst support. RAW and manual sensor exposure are unavailable on this firmware.
-- Use the shutter or a volume key for a still. Select **Burst** or hold the shutter for three frames. The lower-left thumbnail opens recent photos. Swipe in the gallery to review them. With a desktop paired and an enhancement mode selected, **Enhance** reprocesses a local capture using its saved original frames.
-- Use **Settings → Computational photography → Processing mode → Instant** for a conventional local still. **NATURAL** uses conservative SwinIR restoration and burst fusion when enabled. **EXTREME** defaults to Real-ESRGAN and can invent detail. Each enhanced JPEG carries its mode, model, generative status, crop and frame counts. The phone retains the original frames in `DCIM/A55 Lens` and writes desktop results to `Pictures/A55 Lens/Enhanced`.
-- **Settings → Camera diagnostics** shows public camera IDs and capabilities, the active lens, digital crop, measured exposure and preview metrics. The paired desktop queue resumes while the app process is running and on the next launch.
+## Install and use
 
-Tap **AI** for the on-device finder. **Low** uses a spatial filter, **Medium** uses conservative FSRCNN-small restoration, and **High** increases the neural contribution and resolution where the device can sustain it. **Auto** starts at a configurable zoom. The strength slider affects the finder only. Tap and hold the finder to lock exposure and focus where supported, then hold again or tap to unlock. You can show live metrics through **Settings → Performance overlay**.
+Prebuilt APKs are checked into `builds/a55-lens.apk` (camera) and
+`ai-gallery/dist/luma-gallery.apk` (gallery). Android 12 (API 31) or later is
+required. Install with ADB or sideload:
 
-Enable **Capture metadata sidecars** to export JSON into `Download/A55 Lens`. The app's photo viewer shows **Open in AI Gallery** when the separate gallery is installed. It opens the selected MediaStore URI with a read grant.
-
-[On-device performance and verification](docs/preview.md)
-
-### Record video
-
-Select **Video** in the mode strip. Use the red shutter to start and stop, and **Pause** to pause or resume the same clip. **Tools** offers 720p or 1080p, 24 or 30 fps, microphone audio, adjustable zebras, false color, automatic horizon leveling, and a landscape orientation lock. Zebras and false color are exposure guides in the finder. Enable **Horizon lock** before recording to level the saved clip through a full 360° roll. The fixed crop narrows the view and reduces usable detail. On supported lenses **Horizon shutter** defaults to 1/250 s with adaptive ISO. Choose 1/500 s outdoors, 1/125 s for more light or Auto for dim scenes and flickering lamps. The selected time is a maximum so bright scenes can use faster exposures at minimum ISO. Start in the desired orientation. When pointing straight up or down the last observable roll is held. The app records H.264 MP4 locally and makes the file available in MediaStore. **Play video** opens it in an installed video player. The Video mode runs without AI. Crossing 2× reopens the other physical lens and can leave a brief freeze in the clip.
-
-## Run the desktop
-
-On this workstation the Python environment and both verified weights are in `desktop/`. A user service named `a55-lens-desktop.service` was started on the Ethernet LAN address `192.168.0.18:8743` for this session. Connect the phone to the same LAN. Inspect it with `systemctl --user status a55-lens-desktop.service`. The transient unit lasts until the user service manager exits. For a new session, launch the server in a terminal.
-
-```bash
-desktop/start.sh serve --host 192.168.0.18
+```sh
+adb install -r builds/a55-lens.apk
+adb install -r ai-gallery/dist/luma-gallery.apk
 ```
 
-On a fresh Arch installation, install `uv` and a compatible NVIDIA driver, then run `desktop/install-arch.sh`. The installer creates a Python 3.11 environment with CUDA 12.8 PyTorch, verifies CUDA arithmetic, and acquires the two checksum-pinned checkpoints. For other LANs substitute the desktop's private IPv4 address. The default bind address is loopback.
+The checked-in APKs are signed for local sideloading. A clean checkout
+generates a fresh signing key under `.private/device-build.jks`; updates to an
+existing installation must use the same key (or uninstall first). The key is
+ignored by Git and must never be committed.
 
-An already paired phone signs in automatically. On a new phone, run this command and scan the on-screen QR from **Settings → Paired desktop → Scan pairing QR**. Substitute the host if the desktop has another LAN address. Add `--away HOST:PORT` to configure the forwarded route in the same scan. The QR contains a one-use code that expires after five minutes. The phone pins the desktop certificate and saves its own token encrypted with an Android Keystore key.
+Grant camera access on first launch. **Settings → Camera diagnostics** shows the
+discovered cameras, policy modules, zoom range and active route. **Settings →
+Computational photography** selects the still pipeline. **Settings → Camera
+diagnostics** and **Capture metadata sidecars** write diagnostics to
+`Download/A55 Lens`. Photos are saved to `DCIM/A55 Lens`.
 
-```bash
-desktop/start.sh pair-qr --address 192.168.0.18:8743
+The camera's **Pro** controls are gated per device. Tap the viewfinder to focus
+and meter, drag vertically for exposure compensation, and use the zoom wheel,
+presets or pinch gesture for framing. The high-zoom inset previews the wider
+scene. A separate gallery viewer opens the selected MediaStore URI in Luma
+Gallery when installed.
+
+### Luma M43 quick guide
+
+Choose a style and strength in the camera's M43 controls or in **Luma Gallery →
+Edit → M43**. Styles match the G7 Photo Style family (Standard, Natural, Vivid,
+Scenery, Portrait, Monochrome, plus video-oriented Cinelike D/V), with
+adjustments for contrast, saturation, sharpness, noise reduction, highlights,
+shadows, temperature and tint. Derived files keep the capture and carry an
+`M43|...` marker in EXIF. Re-applying M43 to a marked file is blocked. See
+[Luma M43 status](docs/m43-progress.md) for the measured-vs-inspired distinction.
+
+## Build from source
+
+### Camera APK
+
+Requirements: Linux, JDK 17 or 21, `curl`, `zip` and `unzip`. The build script
+downloads and SHA-256-verifies a pinned Android SDK platform/build-tools,
+Kotlin compiler, AndroidX ExifInterface, OkHttp, Okio, ZXing and R8 into
+`.tools/` (or `$A55_TOOLS`), compiles the shared Kotlin sources and signs the
+APK.
+
+```sh
+export JAVA_HOME=/path/to/jdk
+scripts/build-android.sh
 ```
 
-Manual pairing with `desktop/start.sh pair-code` remains available.
+The default output is `builds/a55-lens.apk`; set `LUMA_APK_OUTPUT` to write
+elsewhere. The signing key is created at `.private/device-build.jks` if absent.
+`shared/m43/src` is compiled into both camera and gallery; there is no network
+dependency at runtime for local M43 processing.
 
-For the legacy remote finder, enable **Settings → Desktop live preview** after pairing and set the on-device preview to Off. Preview width and JPEG quality are configurable. One frame is in flight at a time and still jobs take priority. The native finder remains available during network loss. An authenticated endpoint and the optional GPU metrics message supply latency and throughput diagnostics.
+### Gallery APK
 
-## Use the desktop away from home
+Requirements: JDK 17 or 21, Android SDK Platform 35 and Build Tools 35.0.0.
+Create `ai-gallery/local.properties` with `sdk.dir=/path/to/android-sdk`, then:
 
-Pair while on the home network. In **Settings → Away address**, save your router's public IPv4 or hostname and the external port, such as `photos.example.net:8743`. Forward that **one TCP port** to the desktop's LAN address on port 8743. On this workstation the target is `192.168.0.18:8743`. Keep the processing service running. The app alternates between its home and away addresses on connection failure. Both routes authenticate to the same pinned certificate and use the same paired token, queued jobs, and uploaded byte offsets. **Test saved address** verifies the TLS connection and token and temporarily selects that route on a successful test.
-
-Use mobile data to test outside the LAN, since some routers cannot forward connections from their own Wi-Fi to the public address. If your ISP shares ports, choose an external TCP port within the assigned range and use that external port in the app. A service running behind carrier NAT without inbound forwarding needs another route, such as a private VPN or a relay.
-
-Enable **Desktop live preview** and set the local AI preview to Off to stream the finder over the chosen connection. In **Computational photography → Desktop Ultra**, enable **Automatically send originals** to queue new Photo captures, or **Enhance** from the camera gallery to queue a saved capture. Offline jobs resume when the app is running and a route becomes reachable.
-
-## Build and verification
-
-Set `JAVA_HOME` to a JDK 17 or 21 installation. Run `scripts/build-android.sh` from Linux with curl, zip and unzip installed. The script verifies pinned SDK, compiler and library downloads and signs the result in `builds/`. Keep `.private/device-build.jks` local and backed up to update the same installation. A clean checkout generates a different signing key.
-
-```bash
-(cd desktop && .venv/bin/python -m unittest -v test_server)
-desktop/.venv/bin/python tests/desktop_acceptance.py
-desktop/.venv/bin/python desktop/benchmark.py --crop 5
+```sh
+cd ai-gallery
+./gradlew :app:assemblePerformance :app:testDebugUnitTest
 ```
 
-The acceptance test starts an isolated HTTPS/WSS server on localhost, pairs two clients, verifies token isolation, processes stills on the GPU, cancels a job, and measures warm WebSocket preview performance. Supply `--camera-jpeg /path/to/capture.jpg` to exercise a real full-resolution sensor image. To repeat the physical camera probe, use `tests/camera2/run.sh` after building the APK. It creates photos and temporarily foregrounds a separate probe app.
+The performance APK is optimized with R8, non-debuggable and written to
+`app/build/outputs/apk/performance/app-performance.apk`. The Gradle build is
+reproducible from the pinned wrapper and dependency versions; the checked-in
+APK is a convenience artifact.
 
-[Original APK investigation](docs/compatibility.md) · [A55 camera inventory and device tests](docs/camera2.md) · [Desktop processing and benchmarks](desktop/README.md) · [Implementation log](docs/work-log.md)
+### Desktop processor
+
+The optional `desktop/` service pairs with the camera over authenticated TLS
+and supplies restoration, Signature development, DNG development and guided
+zoom restoration. See [desktop/README.md](desktop/README.md). Luma Gallery's
+separate desktop service provides its own restoration/Signature pipeline and
+is documented in [ai-gallery/README.md](ai-gallery/README.md). Neither service
+is required for local capture, editing, M43 or gallery use.
+
+Pair on a trusted LAN first. A manually entered host must be reachable on TCP
+8743 (camera) or 8766 (gallery); both clients verify the desktop certificate
+pin and store tokens in Android Keystore. Do not expose either service to the
+public Internet without TLS, authentication and a deliberate forwarding or VPN
+design.
+
+## Verification
+
+Host-side tests require no phone or camera:
+
+```sh
+A55_TOOLS="$PWD/.tools" tests/camera-policy/run.sh
+A55_TOOLS="$PWD/.tools" tests/m43/run.sh
+desktop/.venv/bin/python calibration/g7_calibrate.py --self-test
+(cd ai-gallery && ./gradlew :app:testDebugUnitTest --offline)
+(cd desktop && .venv/bin/python -m unittest -v test_server test_signature test_raw)
+```
+
+Physical device tests are limited to an explicitly authorized SM-A556B. They
+verify `ro.product.model` before touching the device, hold the shared
+`/tmp/a55-adb.lock` exclusively, and write fixtures only to their own test
+packages/caches. Pass the serial explicitly:
+
+```sh
+export LUMA_TEST_SERIAL=<authorized-sm-a556b-serial>
+tests/camera2/run.sh
+tests/zoom/run.sh "$LUMA_TEST_SERIAL"
+tests/acquisition/run.sh /tmp/luma-acquisition-report
+TEST_DNG=1 tests/development/run.sh "$LUMA_TEST_SERIAL"
+```
+
+No physical flash or torch testing is permitted without separate explicit
+authorization and safety review; the camera's flash/torch interlock stays
+fail-closed. See [docs/work-log.md](docs/work-log.md), [docs/camera2.md](docs/camera2.md)
+and [ai-gallery/docs/verification.md](ai-gallery/docs/verification.md) for
+measured evidence and honest limitations.
+
+## Documentation
+
+- [Computational still acquisition](docs/computational-acquisition.md)
+- [Computational photography pipeline and limits](docs/computational-photography.md)
+- [Luma M43 status and limitations](docs/m43-progress.md)
+- [Luma M43 calibration toolkit](calibration/README.md)
+- [Viewfinder and preview measurements](docs/preview.md)
+- [Camera2 inventory and universal lens policy notes](docs/camera2.md)
+- [Burst fusion and reconstruction](docs/fusion.md)
+- [RAW_SENSOR / DNG development](docs/raw-sensor.md)
+- [Original Vivo Camera compatibility investigation](docs/compatibility.md)
+- [Desktop processing](desktop/README.md)
+- [Luma Gallery](ai-gallery/README.md)
+- [Implementation log](docs/work-log.md)
+
+## License
+
+MIT; see [LICENSE](LICENSE). Third-party components and optional model packages
+retain their own licenses. The original Vivo Camera APK is not part of the
+licensed source tree and is ignored by Git; comparison evidence is documented
+for interoperability research only.

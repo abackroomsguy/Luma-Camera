@@ -2,10 +2,7 @@
 # Install and test the signed release with genuine multi-pointer events on a specified phone.
 set -euo pipefail
 serial=${1:?Usage: tests/zoom/run.sh SERIAL}
-case "$serial" in
-    RZCX90L84PH) lock=/tmp/a55-adb.lock ;;
-    *) echo "Only the authorized SM-A556B serial is configured for this physical test" >&2; exit 2 ;;
-esac
+lock=/tmp/a55-adb.lock
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cache=${A55_TOOLS:-"$root/.tools"}
 if [[ -n ${JAVA_HOME:-} ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
@@ -24,6 +21,7 @@ zip -q -0 base.apk classes.dex
 exec 9>"$lock"
 flock -x 9
 device() { adb -s "$serial" "$@"; }
+[[ $(device shell getprop ro.product.model | tr -d '\r') == SM-A556B ]] || { echo "Only the authorized SM-A556B is supported" >&2; exit 2; }
 device install -r "$root/builds/a55-lens.apk"
 device shell pm grant dev.a55.lens android.permission.CAMERA
 device install -r test.apk

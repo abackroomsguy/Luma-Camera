@@ -1,10 +1,11 @@
 # Luma Camera for Galaxy S20 FE
 
-This build recognizes Samsung model families SM-G780 and SM-G781. It uses
-0.5× for ultrawide, 1× for main, and an explicit 3× handoff to the
-telephoto when Camera2 exposes it. Framing uses the module's actual field of view. Below 1×
-the ultrawide uses its widest available framing whenever the requested framing
-would exceed the sensor's view. The focal-length readout tracks that limit.
+This directory holds a legacy prebuilt APK artifact. Current source builds use
+the universal runtime lens policy rather than model-name recognition: `1.0×`
+anchors the selected main camera, ultrawide is used below `1×` when exposed,
+and telephoto modules are selected at their runtime native ratio. Framing uses
+each module's actual field of view. Below `1×` the ultrawide uses its widest
+available framing; the focal-length readout tracks that limit.
 
 If Samsung's firmware hides the telephoto from public Camera2, Luma continues
 zooming digitally on the main camera. Check **Camera settings → Camera

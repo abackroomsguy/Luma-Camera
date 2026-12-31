@@ -31,6 +31,11 @@ def main():
         sock.close()
         cmd = [str(ROOT / "desktop/start.sh")]
         fcntl.flock(lock, fcntl.LOCK_EX)
+        model = subprocess.check_output(
+            ["adb", "shell", "getprop", "ro.product.model"], text=True
+        ).strip()
+        if model != "SM-A556B":
+            raise RuntimeError("Only the authorized SM-A556B is supported for device tests.")
         proc = subprocess.Popen(
             [*cmd, "serve", "--state", state, "--port", port],
             stdout=subprocess.DEVNULL,

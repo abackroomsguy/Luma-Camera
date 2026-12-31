@@ -1,2 +1,2 @@
-RZCX90L84PH TLS, durable transfer, RAW, download, original hash, linked MediaStore derivative 960x720 elapsedMs=5914
+SM-A556B TLS, durable transfer, RAW, download, original hash, linked MediaStore derivative 960x720 elapsedMs=5914
 Completed jobs and distinct authenticated owners (1, 1)

@@ -1,5 +1,14 @@
 # Camera2 on the SM-A556B
 
+> Note: the current engine uses the universal runtime `LensPolicy` (see
+> [computational-acquisition.md](computational-acquisition.md)). However, the
+> measurements below were recorded on a specific SM-A556B and some describe
+> earlier builds (including the historical 5× and 2× handoffs). The current
+> policy anchors `1.0×` to the selected main camera, uses ultrawide below `1×`,
+> and hands off to telephoto modules at their runtime native ratios. Treat the
+> ID tables and old handoff points as historical device evidence, not as
+> hardcoded behavior.
+
 The Android 17 (API 37) handset returned four IDs to an ordinary application with the runtime CAMERA permission. Each public ID reported an empty physical member set. CameraManager returned an empty set of concurrent camera combinations. The Samsung camera service also listed internal devices. The app opens only IDs returned to its process.
 
 | Public ID | Facing and role | Physical focal length | Largest advertised JPEG | Focus | Stabilization |
@@ -11,9 +20,9 @@ The Android 17 (API 37) handset returned four IDs to an ordinary application wit
 
 All four report LIMITED hardware level. The public rear IDs advertise burst capture. Neither rear ID exposes a RAW output, MANUAL_SENSOR capability, maximum-resolution pixel array, 50 MP JPEG or independent macro module. Their exposure-compensation range is −3.0 to +2.0 EV in 0.1 EV steps. The device does report numeric exposure and sensitivity ranges. The Pro UI gates manual ISO and shutter on the manual capture capability. Full output sizes and characteristics are in [camera2-device.txt](evidence/camera2-device.txt).
 
-## Zoom and capture
+## Zoom and capture (version 1.3 historical behavior)
 
-Version 1.3 uses ultrawide below 2×, including 1× and 1.99×, and main from 2× through 100×. The table gives calculated framing using measured sensor characteristics. The 0.6× setting uses the full width of ID 2. For the selected lens, divide the requested relative zoom by 0.6 and multiply by the ratio of ultrawide to selected lens focal length per millimeter of sensor width. This keeps the nominal angle of view continuous when the app changes cameras. Main and ultrawide optical centers, distortion correction, and viewpoint differ. The app does not geometrically register the sensors. The 35 mm readout uses sensor-diagonal equivalence and the same digital crop.
+Version 1.3 used ultrawide below 2×, including 1× and 1.99×, and main from 2× through 100×. Current builds use the runtime policy described above. The table gives calculated framing using measured sensor characteristics. The 0.6× setting uses the full width of ID 2. For the selected lens, divide the requested relative zoom by 0.6 and multiply by the ratio of ultrawide to selected lens focal length per millimeter of sensor width. This keeps the nominal angle of view continuous when the app changes cameras. Main and ultrawide optical centers, distortion correction, and viewpoint differ. The app does not geometrically register the sensors. The 35 mm readout uses sensor-diagonal equivalence and the same digital crop.
 
 | Display zoom | Physical ID | Digital crop of native image | Estimated width of contributing original pixels | Equivalent framing |
 |---|---:|---:|---:|---:|

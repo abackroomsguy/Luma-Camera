@@ -22,3 +22,4 @@ __pycache__/
 /calibration/data/
 /calibration/out/*.cube
 /builds/.verify-*.apk
+/builds/a55-lens-*.apk

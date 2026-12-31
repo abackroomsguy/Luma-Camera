@@ -1,5 +1,10 @@
 # A55 Lens 1.3 viewfinder
 
+> Historical benchmark note: the 2× handoff and physical ID mapping below
+> describe the version 1.3 measurement run. Current builds discover the main,
+> ultrawide and telephoto modules at runtime and anchor `1.0×` to main; see
+> [computational-acquisition.md](computational-acquisition.md).
+
 The existing activity, Camera2 engine, EGL presenter, MediaStore capture writer and desktop integration are the starting point. The Android package and signing identity permit an in-place update.
 
 ## Camera and rendering
@@ -53,4 +58,4 @@ High runs FSRCNN-small with FP16 storage and motion-checked detail. A 600×800 p
 
 A55 Camera2 lists no concurrent rear pair. The app closes the ordinary preview without an extra abort and animates the previous image until fresh frames arrive. Torch, recording and pending capture retain the flush path. A transition still has a live-image gap. [Gesture timings](evidence/computational-a55/handoff-dec13.txt) measure when the lens readout changed after injection. They do not measure sensor blackout directly. No Knox cause was established. No root is required.
 
-Run tests/camera2/run.sh --benchmark true and tests/zoom/run.sh RZCX90L84PH with the A55 connected and unlocked. Keep the camera foregrounded for the whole test.
+Run `tests/camera2/run.sh --benchmark true` and `tests/zoom/run.sh "$LUMA_TEST_SERIAL"` with the authorized A55 connected and unlocked (after exporting `LUMA_TEST_SERIAL`). Keep the camera foregrounded for the whole test.

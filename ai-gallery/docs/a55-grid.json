@@ -1,0 +1,25 @@
+{
+  "device": "SM-A556B",
+  "android_sdk": 37,
+  "screen_px": [
+    1080,
+    2340
+  ],
+  "active_display_hz_after_test": 120.00001,
+  "workload": "8 upward timeline swipes, 320 ms drag, 220 ms pause",
+  "rendered_frames": 621,
+  "janky_frames": 27,
+  "missed_vsync": 3,
+  "frame_time_ms": {
+    "p50": 7,
+    "p90": 12,
+    "p95": 14,
+    "p99": 25
+  },
+  "gpu_time_ms": {
+    "p50": 3,
+    "p90": 3,
+    "p95": 3,
+    "p99": 3
+  }
+}

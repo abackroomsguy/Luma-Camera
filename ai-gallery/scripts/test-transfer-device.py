@@ -196,6 +196,8 @@ if __name__ == "__main__":
     args = p.parse_args()
     with open("/tmp/a55-adb.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if adb("shell", "getprop", "ro.product.model").strip() != "SM-A556B":
+            raise SystemExit("Only the authorized SM-A556B is supported for device tests.")
         result = test(args.model, args.install, args.browse)
     serialized = json.dumps(result, indent=2)
     if args.out:

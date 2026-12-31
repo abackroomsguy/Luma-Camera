@@ -1,8 +1,11 @@
 # Luma Camera for Realme 8 5G
 
-The RMX3241 profile uses the main rear camera at 1× and for higher digital
-zoom. Realme lists separate macro and portrait sensors, with no ultrawide or
-telephoto module. Actual Camera2 capabilities are shown in Camera diagnostics.
+This directory holds a legacy prebuilt APK artifact. Current source uses the
+universal runtime lens policy: it discovers the rear cameras and picks the
+main camera as the `1.0×` anchor, so a phone whose only useful rear camera is
+main zooms digitally without requiring a model-specific profile. Realme lists
+separate macro and portrait sensors, with no ultrawide or telephoto module.
+Actual Camera2 capabilities are shown in Camera diagnostics.
 
 Requires Android 12 or later. This APK was built and signature-checked.
 Physical camera operation still needs testing on the handset.
@@ -22,7 +25,7 @@ With the Realme connected, run the following in a second terminal. Repeat the
 ADB command if USB reconnects and the reverse mapping disappears.
 
 ```sh
-adb -s U8JFKR59FMIBRG5P reverse tcp:18743 tcp:18743
+adb -s <serial> reverse tcp:18743 tcp:18743
 desktop/start.sh pair-qr --state "$HOME/.local/state/luma-usb-ai" --address 127.0.0.1:18743
 ```
 

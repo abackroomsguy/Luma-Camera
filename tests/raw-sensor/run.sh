@@ -11,11 +11,13 @@ sdk="$cache/android-35/android.jar"
 "$cache/kotlinc/bin/kotlinc" -cp "$sdk" "$repo/android/app/src/main/java/dev/a55/lens/CameraRawDevelopment.kt" "$repo/tests/raw-sensor/RawBench.kt" -d bench.jar
 case ${1:-host} in
     host) java -cp "bench.jar:$cache/kotlinc/lib/kotlin-stdlib.jar:$sdk" dev.a55.lens.RawBenchKt ;;
-    RZCX90L84PH)
+    device)
+        serial=${LUMA_TEST_SERIAL:?Set LUMA_TEST_SERIAL to the authorized SM-A556B serial}
         java -cp "$cache/r8.jar" com.android.tools.r8.D8 --min-api 31 --lib "$sdk" --output test.jar bench.jar "$cache/kotlinc/lib/kotlin-stdlib.jar"
         exec 9>/tmp/a55-adb.lock
         flock -x 9
-        device() { adb -s RZCX90L84PH "$@"; }
+        device() { adb -s "$serial" "$@"; }
+        [[ $(device shell getprop ro.product.model | tr -d '\r') == SM-A556B ]] || { echo "Only the authorized SM-A556B is supported" >&2; exit 2; }
         device shell getprop ro.product.model
         device shell getprop ro.build.version.sdk
         temp=$(device shell mktemp -d /data/local/tmp/luma-synthetic-raw-XXXXXX | tr -d '\r')
@@ -25,5 +27,5 @@ case ${1:-host} in
         device shell chmod 444 "$temp/bench.jar"
         device shell "CLASSPATH=$temp/bench.jar app_process /system/bin dev.a55.lens.RawBenchKt"
         ;;
-    *) echo "Use host or authorized A55 serial RZCX90L84PH" >&2;exit 2 ;;
+    *) echo "Use host or device (with LUMA_TEST_SERIAL set to an authorized SM-A556B)" >&2; exit 2 ;;
 esac

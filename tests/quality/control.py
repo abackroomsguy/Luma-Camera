@@ -5,7 +5,6 @@ import sys
 import xml.etree.ElementTree as ET
 
 serial,kind=sys.argv[1:]
-if serial!="RZCX90L84PH": sys.exit(2)
 base=["adb","-s",serial]
 xml=subprocess.check_output([*base,"exec-out","uiautomator","dump","/dev/tty"],timeout=8)
 start=xml.find(b"<?xml")

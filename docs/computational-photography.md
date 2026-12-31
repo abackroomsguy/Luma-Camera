@@ -32,17 +32,17 @@ A55 tests cover the available indoor scene, anti-ghosting and subpixel charts, r
 
 ## Reproducing tests
 
-Set `JAVA_HOME` and `A55_TOOLS` as described in the root build instructions. Commands below target the authorized A55, or run entirely on the desktop.
+Set `JAVA_HOME` and `A55_TOOLS` as described in the root build instructions, and export `LUMA_TEST_SERIAL` for the authorized SM-A556B. Commands below target that A55 or run entirely on the desktop.
 
 ```sh
 scripts/build-android.sh
 tests/computational/run.sh
 tests/acquisition/run.sh /tmp/luma-acquisition-check
-tests/zoom/run.sh RZCX90L84PH
+tests/zoom/run.sh "$LUMA_TEST_SERIAL"
 tests/camera2/run.sh
-tests/fusion/run.sh RZCX90L84PH
+tests/fusion/run.sh device
 tests/full-size/run.sh
-TEST_DNG=1 tests/development/run.sh RZCX90L84PH
+TEST_DNG=1 tests/development/run.sh "$LUMA_TEST_SERIAL"
 (cd desktop && .venv/bin/python -m unittest -v test_server test_signature test_raw)
 ```
 
