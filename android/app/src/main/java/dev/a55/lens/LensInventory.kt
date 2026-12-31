@@ -182,7 +182,8 @@ internal class LensInventory(private val manager: CameraManager) {
         unavailableOpen: Set<String> = emptySet(),
     ): LensRoute? {
         val blocked = if (unavailableOpen.isEmpty()) unavailable else {
-            unavailable + policy.modules.filter { m -> (m.parentId ?: m.id) in unavailableOpen }.map { it.id }
+            unavailable + unavailableOpen +
+                policy.modules.filter { m -> (m.parentId ?: m.id) in unavailableOpen }.map { it.id }
         }
         val rawSelection = policy.select(zoom, settled, currentModuleId, macroModuleId, blocked) ?: return null
         if (!rawSelection.seamless && rawSelection.moduleId in blocked) return null

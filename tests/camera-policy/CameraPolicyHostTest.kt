@@ -70,6 +70,24 @@ private fun logicalSeamless(): LensPolicy {
     return LensPolicy(listOf(parent, uw, wide, tele))
 }
 
+/**
+ * Logical parent whose physical members are restricted while standalone
+ * cameras with the same optics remain openable (for example third-party
+ * access on some vendor builds).
+ */
+private fun logicalWithStandaloneBackups(): LensPolicy {
+    val parent = core(
+        "logical", 0.679f, 12_480_000L, af = true, minFocus = 10f,
+        physicalIds = listOf("member-main", "member-uw"),
+        zoomMin = 1f, zoomMax = 8f, logical = true,
+    )
+    val memberMain = core("member-main", 0.679f, 12_480_000L, af = true, minFocus = 10f)
+    val memberUw = core("member-uw", 0.388f, 12_000_000L)
+    val directMain = core("0", 0.679f, 12_480_000L, af = true, minFocus = 10f)
+    val directUw = core("2", 0.388f, 12_000_000L)
+    return LensPolicy(listOf(parent, memberMain, memberUw, directMain, directUw))
+}
+
 /** Logical camera that only advertises 1x..10x zoom must not break ultrawide routing. */
 private fun logicalZoomFromOne(): LensPolicy {
     val parent = core(
@@ -160,6 +178,9 @@ private fun testMultipleTeleAndDedupe() {
     check(p.select(10f)!!.moduleId == "t10", "10x tele at 10x")
     check(p.select(50f)!!.moduleId == "t10", "digital zoom on longest tele")
     check(p.macroCandidates().map { it.id } == listOf("macro"), "close-focus aux discovered, never assumed")
+    val backupTele = p.select(5f, unavailable = setOf("t3"))!!
+    check(backupTele.moduleId == "t3-lowres" && backupTele.label == "Telephoto",
+        "unavailable primary tele falls back to its near-duplicate")
 }
 
 private fun testLogicalSeamless() {
@@ -187,6 +208,49 @@ private fun testLogicalSeamless() {
 
     val blocked = p.select(1f, unavailable = setOf("logical"))!!
     check(!blocked.seamless && blocked.pinPhysicalId == "wide", "logical failure falls back to pinned physical")
+}
+
+private fun testLogicalStandaloneBackups() {
+    val p = logicalWithStandaloneBackups()
+    check(p.main?.id == "member-main", "logical main member selected by optics")
+    near(p.minimumZoom, 0.571f, 0.004f, "minimum zoom preserved from widest optics")
+
+    val one = p.select(1f)!!
+    check(one.moduleId == "member-main" && one.openId == "logical" && one.pinPhysicalId == "member-main",
+        "healthy logical slot prefers pinned physical member")
+    val low = p.select(0.6f)!!
+    check(low.moduleId == "member-uw" && low.openId == "logical" && low.pinPhysicalId == "member-uw",
+        "healthy logical ultrawide prefers pinned physical member")
+
+    // Opening the logical parent is rejected: all of its physical bindings are
+    // blocked by LensInventory, leaving only standalone cameras with same optics.
+    val blockedGroup = setOf("logical", "member-main", "member-uw")
+    val fallbackMain = p.select(1f, unavailable = blockedGroup)!!
+    check(fallbackMain.moduleId == "0" && fallbackMain.openId == "0" && fallbackMain.pinPhysicalId == null,
+        "blocked logical group falls back to standalone main")
+    check(fallbackMain.label == "Main", "fallback main keeps main label")
+    near(fallbackMain.crop, 1f, 0.001f, "fallback main has no crop at 1x")
+
+    val fallbackLow = p.select(0.6f, unavailable = blockedGroup)!!
+    check(fallbackLow.moduleId == "2" && fallbackLow.openId == "2" && fallbackLow.pinPhysicalId == null,
+        "blocked logical group falls back to standalone ultrawide")
+    check(fallbackLow.label == "Ultrawide", "fallback ultrawide keeps role label")
+    near(fallbackLow.crop, 0.6f / 0.571f, 0.004f, "fallback ultrawide preserves framing")
+
+    // A pinned physical failure only blocks that module; the standalone fallback
+    // for the slot is used without touching the other member.
+    val pinnedFailed = p.select(1f, unavailable = setOf("member-main"))!!
+    check(pinnedFailed.moduleId == "0" && pinnedFailed.openId == "0" && pinnedFailed.label == "Main",
+        "pinned physical failure falls back to standalone main")
+    val uwStillPinned = p.select(0.6f, unavailable = setOf("member-main"))!!
+    check(uwStillPinned.moduleId == "member-uw" && uwStillPinned.pinPhysicalId == "member-uw",
+        "unrelated physical member remains on logical binding")
+
+    // Hysteresis treats a standalone main fallback like the main slot.
+    check(p.select(0.95f, settled = false, currentModuleId = "0", unavailable = blockedGroup)!!.moduleId == "0",
+        "standalone fallback main participates in hysteresis")
+    check(p.select(0.95f, settled = true, currentModuleId = "0", unavailable = blockedGroup)!!.moduleId == "2",
+        "settling below 1x switches fallback main to ultrawide")
 }
 
 private fun testLogicalWithoutWideRange() {
@@ -357,6 +421,7 @@ fun main() {
     testTeleRoutingAndHysteresis()
     testMultipleTeleAndDedupe()
     testLogicalSeamless()
+    testLogicalStandaloneBackups()
     testLogicalWithoutWideRange()
     testMissingAndDegenerateTopology()
     testMacroController()

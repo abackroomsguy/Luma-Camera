@@ -20,6 +20,9 @@ missing, permission is denied, a stream is unsupported or a device disconnects.
   each module relative to the main camera. Logical multi-camera devices can use
   Camera2 seamless zoom when the advertised range covers the optical widest
   lens; otherwise Luma pins physical streams and falls back to digital zoom.
+  If a vendor restricts a logical or pinned physical camera ID to privileged
+  clients, Luma falls back to an equivalent standalone camera discovered at
+  runtime instead of failing the preview.
 - **Automatic macro:** a discovered close-focus module is only selected after
   sustained close-focus AF evidence (with hysteresis, dwell and cooldown), and
   only when it advertises a genuinely closer focus distance than the main

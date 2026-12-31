@@ -781,7 +781,8 @@ class CameraEngine(
         runCatching { finishVideo() }.onFailure { Log.w("A55Camera", "Video cleanup after camera failure failed", it) }
         val fallback = db?.select(desiredZoom, true, routeModuleId, macroModuleId, unavailableModules, unavailableOpen)
         if (fallback != null && running) {
-            status("$reason · switching camera")
+            Log.w("A55Camera", "Camera route fallback: $reason")
+            status("Switching lenses")
             reconcile()
         } else {
             running = false

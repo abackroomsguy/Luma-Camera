@@ -126,6 +126,7 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
     val widest: PolicyModule?
     val teleModules: List<PolicyModule>
     val routes: List<PolicyModule>
+    private val routeBackups: Map<String, List<PolicyModule>>
     val minimumZoom: Float
     private val seamlessParent: CameraDescriptor?
     private val seamlessScale: Float
@@ -231,6 +232,7 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
             widest = null
             teleModules = emptyList()
             routes = listOfNotNull(finalMain)
+            routeBackups = emptyMap()
             minimumZoom = 1f
             seamlessParent = null
             seamlessScale = 1f
@@ -257,6 +259,26 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
                 if (w != null) add(w)
                 add(finalMain)
                 addAll(deduped)
+            }
+            // Cameras sharing the same optics can be exposed under both a
+            // logical parent and a standalone ID. Keep the standalone camera
+            // as a fallback for that optical slot if the preferred binding
+            // fails to open (for example when a vendor restricts logical or
+            // physical IDs to privileged clients).
+            val primaryIds = routes.map { it.id }.toSet()
+            val matched = mutableMapOf<String, MutableList<Pair<Float, PolicyModule>>>()
+            for (m in modules) {
+                if (m.id in primaryIds) continue
+                if (!m.nativeRatio.isFinite() || m.nativeRatio <= 0f) continue
+                val match = routes.filter { it.nativeRatio.isFinite() && it.nativeRatio > 0f }
+                    .map { slot -> slot to abs(ln(m.nativeRatio / slot.nativeRatio)) }
+                    .filter { (_, distance) -> distance <= 0.12f }
+                    .minByOrNull { it.second } ?: continue
+                matched.getOrPut(match.first.id) { mutableListOf() } += match.second to m
+            }
+            routeBackups = matched.mapValues { (_, candidates) ->
+                candidates.sortedWith(compareBy<Pair<Float, PolicyModule>>({ it.first }, { -it.second.jpegPixels }, { it.second.id }))
+                    .map { it.second }
             }
             minimumZoom = if (w != null) w.nativeRatio.coerceIn(0.1f, 1f) else 1f
 
@@ -377,7 +399,7 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
         if (seamlessParent != null && seamlessParent.id !in unavailable &&
             requested >= (seamlessMinZoom ?: minimumZoom) - EPS &&
             requested <= (seamlessMaxZoom ?: 0f) + EPS) {
-            val ratioModule = routeFor(requested, unavailable ?: emptySet(), settled = true, currentModuleId = null)
+            val ratioModule = routeFor(requested, unavailable, settled = true, currentModuleId = null)
             val label = when {
                 ratioModule != null && ratioModule.id != m.id -> ratioModule.role.label
                 requested < 1f - TOL && widest != null -> LensRole.ULTRAWIDE.label
@@ -421,6 +443,17 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
         )
     }
 
+    private fun resolvedRoutes(unavailable: Set<String>): List<PolicyModule> = buildList {
+        for (slot in routes) {
+            if (slot.id !in unavailable) {
+                add(slot)
+                continue
+            }
+            val backup = routeBackups[slot.id].orEmpty().firstOrNull { it.id !in unavailable }
+            if (backup != null) add(backup.copy(role = slot.role))
+        }
+    }
+
     private fun routeFor(
         zoom: Float,
         unavailable: Set<String>,
@@ -428,14 +461,13 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
         currentModuleId: String?,
     ): PolicyModule? {
         val m = main ?: return null
-        val available = routes.filter { it.id !in unavailable || it.id == m.id }
-        val usable = if (m.id in unavailable) available.filter { it.id != m.id } else available
+        val usable = resolvedRoutes(unavailable)
         if (usable.isEmpty()) return m
-        val base = baseRoute(zoom, usable, m) ?: m
+        val base = baseRoute(zoom, usable) ?: m
         if (!settled && currentModuleId != null) {
             val current = usable.firstOrNull { it.id == currentModuleId }
             if (current != null) {
-                if (current.id == m.id && base.id != m.id && zoom >= 0.92f) return current
+                if (current.role == LensRole.MAIN && base.role != LensRole.MAIN && zoom >= 0.92f) return current
                 if (current.role == LensRole.TELEPHOTO && zoom < current.nativeRatio &&
                     zoom >= current.nativeRatio * 0.90f && base.nativeRatio < current.nativeRatio) return current
             }
@@ -443,9 +475,10 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
         return base
     }
 
-    private fun baseRoute(zoom: Float, available: List<PolicyModule>, mainModule: PolicyModule): PolicyModule? {
-        if (mainModule.id !in available.map { it.id }) {
-            // Main unavailable: fall back to the available module with the least
+    private fun baseRoute(zoom: Float, available: List<PolicyModule>): PolicyModule? {
+        val activeMain = available.firstOrNull { it.role == LensRole.MAIN }
+        if (activeMain == null) {
+            // Main slot unavailable: fall back to the available module with the least
             // necessary framing offset at the requested zoom.
             return available.minByOrNull { m ->
                 val r = m.nativeRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
@@ -453,14 +486,14 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
             }
         }
         if (zoom < 1f - TOL) {
-            val w = available.filter { it.id != mainModule.id && it.role == LensRole.ULTRAWIDE }
+            val w = available.filter { it.id != activeMain.id && it.role == LensRole.ULTRAWIDE }
                 .minByOrNull { it.nativeRatio }
-            return w ?: mainModule
+            return w ?: activeMain
         }
-        val tele = available.filter { it.id != mainModule.id && it.role == LensRole.TELEPHOTO &&
+        val tele = available.filter { it.id != activeMain.id && it.role == LensRole.TELEPHOTO &&
             it.nativeRatio.isFinite() && it.nativeRatio <= zoom + TOL }
             .maxByOrNull { it.nativeRatio }
-        return tele ?: mainModule
+        return tele ?: activeMain
     }
 
     fun describe(): String = buildString {
