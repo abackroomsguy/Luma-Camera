@@ -1,0 +1,319 @@
+import dev.a55.lens.CameraDescriptor
+import dev.a55.lens.FocusPhase
+import dev.a55.lens.LensPolicy
+import dev.a55.lens.LensRole
+import dev.a55.lens.MacroController
+import dev.a55.lens.POLICY_BACK_FACING
+import dev.a55.lens.POLICY_MAX_ZOOM
+import kotlin.math.abs
+
+private var checks = 0
+
+private fun check(condition: Boolean, message: String) {
+    checks++
+    if (!condition) throw AssertionError("FAIL: $message")
+}
+
+private fun near(actual: Float, expected: Float, eps: Float = 0.002f, message: String) {
+    check(abs(actual - expected) <= eps, "$message (expected $expected, got $actual)")
+}
+
+private fun core(
+    id: String,
+    power: Float,
+    jpeg: Long = 12_000_000L,
+    af: Boolean = false,
+    minFocus: Float = 0f,
+    physicalIds: List<String> = emptyList(),
+    zoomMin: Float? = null,
+    zoomMax: Float? = null,
+    logical: Boolean = false,
+) = CameraDescriptor(
+    id = id,
+    facing = POLICY_BACK_FACING,
+    physicalIds = physicalIds,
+    power = power,
+    equivalentFocal = power * 50f,
+    jpegPixels = jpeg,
+    hasAf = af,
+    minFocusDiopters = minFocus,
+    zoomMin = zoomMin,
+    zoomMax = zoomMax,
+    logicalMultiCamera = logical,
+)
+
+/** A55-like: independent public main and ultrawide, no logical camera. */
+private fun directMainAndUltra(): LensPolicy {
+    val main = core("main-id", 0.679f, 12_500_000L, af = true, minFocus = 10f)
+    val ultra = core("ultra-id", 0.388f, 12_000_000L)
+    return LensPolicy(listOf(ultra, main))
+}
+
+/** Telephoto phone: independent main, ultrawide and 3x tele, mixed public order. */
+private fun directWithTele(): LensPolicy {
+    val main = core("m", 0.600f, 12_500_000L, af = true, minFocus = 8f)
+    val ultra = core("w", 0.300f, 8_000_000L)
+    val tele = core("t", 1.800f, 10_000_000L, af = true, minFocus = 6f)
+    return LensPolicy(listOf(tele, ultra, main))
+}
+
+/** Logical multi-camera with a HAL zoom range covering ultrawide to 10x. */
+private fun logicalSeamless(): LensPolicy {
+    val parent = core(
+        "logical", 0.600f, 12_000_000L, af = true, minFocus = 10f,
+        physicalIds = listOf("uw", "wide", "tele"),
+        zoomMin = 0.5f, zoomMax = 10f, logical = true,
+    )
+    val uw = core("uw", 0.300f)
+    val wide = core("wide", 0.600f, af = true, minFocus = 10f)
+    val tele = core("tele", 1.800f, af = true, minFocus = 7f)
+    return LensPolicy(listOf(parent, uw, wide, tele))
+}
+
+/** Logical camera that only advertises 1x..10x zoom must not break ultrawide routing. */
+private fun logicalZoomFromOne(): LensPolicy {
+    val parent = core(
+        "logical", 0.600f, 12_000_000L, af = true, minFocus = 10f,
+        physicalIds = listOf("uw", "wide", "tele"),
+        zoomMin = 1f, zoomMax = 10f, logical = true,
+    )
+    val uw = core("uw", 0.300f)
+    val wide = core("wide", 0.600f, af = true, minFocus = 10f)
+    val tele = core("tele", 1.800f, af = true, minFocus = 7f)
+    return LensPolicy(listOf(parent, uw, wide, tele))
+}
+
+private fun testDirectZoomAndFraming() {
+    val p = directMainAndUltra()
+    check(p.main?.id == "main-id", "main camera chosen by AF and resolution")
+    check(p.main?.role == LensRole.MAIN, "main role")
+    check(p.modules.first { it.id == "ultra-id" }.role == LensRole.ULTRAWIDE, "ultra role by runtime ratio")
+    near(p.minimumZoom, 0.571f, 0.003f, "minimum zoom equals ultra/main focal-power ratio")
+    check(p.transitionZooms() == listOf(1f), "baseline 1x main transition")
+    check(!p.logicalSeamlessSupported, "no logical camera")
+
+    val low = p.select(0.60f)!!
+    check(low.moduleId == "ultra-id", "below 1x uses ultrawide")
+    check(low.openId == "ultra-id" && low.pinPhysicalId == null, "standalone direct camera")
+    near(low.crop, 0.60f / 0.571f, 0.004f, "ultra crop maintains framing")
+    check(!low.seamless && low.halZoom == null, "no HAL zoom on direct camera")
+
+    val one = p.select(1f)!!
+    check(one.moduleId == "main-id", "1x is main")
+    near(one.crop, 1f, 0.001f, "main 1x is native crop")
+
+    val two = p.select(2f)!!
+    check(two.moduleId == "main-id", "digital zoom on main without tele")
+    near(two.crop, 2f, 0.001f, "main 2x digital crop")
+    near(p.equivalentFocal(2f), p.main!!.equivalentFocal * 2f, 0.01f, "equivalent framing relative to main")
+    check(p.select(POLICY_MAX_ZOOM)!!.requestedZoom == POLICY_MAX_ZOOM, "zoom capped at 100x")
+
+    // At the handoff both sides should describe the same apparent framing.
+    val ultraAtOne = p.select(1f, settled = true, currentModuleId = "ultra-id")!!
+    check(ultraAtOne.moduleId == "main-id", "settled 1x yields main")
+}
+
+private fun testTeleRoutingAndHysteresis() {
+    val p = directWithTele()
+    check(p.main?.id == "m", "main selected")
+    near(p.minimumZoom, 0.5f, 0.001f, "min zoom ratio")
+    check(p.teleModules.map { it.id } == listOf("t"), "tele module discovered from ratio")
+    check(p.transitionZooms().let { it.size == 2 && abs(it[0] - 1f) < .001f && abs(it[1] - 3f) < .01f }, "transitions 1x and 3x")
+
+    check(p.select(2.99f)!!.moduleId == "m", "main below tele ratio")
+    val tele = p.select(3f)!!
+    check(tele.moduleId == "t" && tele.nativeRatio > 2.99f, "tele at its native ratio")
+    near(tele.crop, 1f, 0.001f, "tele native crop at handoff")
+    near(p.select(3f)!!.crop, 1f, 0.001f, "no upscaling")
+
+    // While zooming down, the tele stays engaged inside the hysteresis band.
+    check(p.select(2.85f, settled = false, currentModuleId = "t")!!.moduleId == "t", "hysteresis keeps tele while moving")
+    check(p.select(2.85f, settled = true, currentModuleId = "t")!!.moduleId == "m", "settling at 2.85 returns to main")
+    check(p.select(2.69f, settled = false, currentModuleId = "t")!!.moduleId == "m", "leaves tele below hysteresis band")
+
+    // Reverse direction: ultra stays below 1x, but keeps main through a small jitter band while moving.
+    check(p.select(0.95f, settled = false, currentModuleId = "m")!!.moduleId == "m", "moving main hysteresis near 1x")
+    check(p.select(0.95f, settled = true, currentModuleId = "m")!!.moduleId == "w", "settled below 1x goes ultrawide")
+    check(p.select(0.50f, settled = false, currentModuleId = "m")!!.moduleId == "w", "far below 1x switches to ultrawide")
+    check(p.select(0.95f, settled = false, currentModuleId = "w")!!.moduleId == "w", "ultra below 1x")
+    check(p.select(1f, settled = false, currentModuleId = "w")!!.moduleId == "m", "1x baseline switches to main")
+
+    // Missing modules are skipped without crashes.
+    check(p.select(3f, unavailable = setOf("t"))!!.moduleId == "m", "unavailable tele falls back to main")
+    check(p.select(0.5f, unavailable = setOf("w"))!!.moduleId == "m", "unavailable ultrawide falls back to main")
+    val noMain = p.select(1.3f, unavailable = setOf("m"))!!
+    check(noMain.moduleId == "w", "unavailable main falls back to widest close-framing module")
+}
+
+private fun testMultipleTeleAndDedupe() {
+    val main = core("main", 0.5f, 12_000_000L, af = true)
+    val ultra = core("uw", 0.25f, 8_000_000L)
+    val t3 = core("t3", 1.5f, 12_000_000L)
+    val t3dupe = core("t3-lowres", 1.55f, 3_000_000L)
+    val t10 = core("t10", 5.0f, 8_000_000L)
+    val macro = core("macro", 0.5f, 2_000_000L, af = true, minFocus = 25f)
+    val p = LensPolicy(listOf(main, ultra, t3, t3dupe, t10, macro))
+    check(p.teleModules.map { it.id } == listOf("t3", "t10"), "near-duplicate tele modules deduped by resolution")
+    check(p.select(3f)!!.moduleId == "t3", "3x tele at 3x")
+    check(p.select(5f)!!.moduleId == "t3", "main 3x tele crops to 5x before 10x tele")
+    near(p.select(5f)!!.crop, 5f / 3f, 0.005f, "3x tele framing at 5x")
+    check(p.select(10f)!!.moduleId == "t10", "10x tele at 10x")
+    check(p.select(50f)!!.moduleId == "t10", "digital zoom on longest tele")
+    check(p.macroCandidates().map { it.id } == listOf("macro"), "close-focus aux discovered, never assumed")
+}
+
+private fun testLogicalSeamless() {
+    val p = logicalSeamless()
+    check(p.main?.id == "wide", "logical main member chosen nearest parent power")
+    check(p.logicalSeamlessSupported, "logical HAL zoom supported when range covers all optics")
+    near(p.minimumZoom, 0.5f, 0.001f, "ratio from physical members")
+    check(p.transitionZooms().let { it.size == 2 && abs(it[0] - 1f) < .001f && abs(it[1] - 3f) < .001f }, "transitions")
+
+    val low = p.select(0.5f)!!
+    check(low.seamless && low.openId == "logical" && low.pinPhysicalId == null, "seamless logical selection")
+    near(low.halZoom!!, 0.5f, 0.001f, "HAL zoom equals main-relative zoom")
+    near(low.crop, 1f, 0.001f, "no double crop when HAL zooms")
+    check(low.label == "Ultrawide", "seamless label reflects optical role")
+    val mid = p.select(2f)!!
+    check(mid.seamless && mid.label == "Main", "logical digital/optical zoom at 2x")
+    near(mid.halZoom!!, 2f, 0.001f, "HAL zoom 2x")
+    val tele = p.select(4f)!!
+    check(tele.seamless && tele.label == "Telephoto", "seamless tele label")
+
+    // Above the advertised HAL range, fall back to physical tele + digital crop.
+    val over = p.select(12f)!!
+    check(!over.seamless && over.moduleId == "tele", "physical route beyond HAL zoom range")
+    near(over.crop, 12f / 3f, 0.01f, "digital fallback framing")
+
+    val blocked = p.select(1f, unavailable = setOf("logical"))!!
+    check(!blocked.seamless && blocked.pinPhysicalId == "wide", "logical failure falls back to pinned physical")
+}
+
+private fun testLogicalWithoutWideRange() {
+    val p = logicalZoomFromOne()
+    check(!p.logicalSeamlessSupported, "range starting at 1x does not steal ultrawide routing")
+    val low = p.select(0.5f)!!
+    check(!low.seamless && low.moduleId == "uw" && low.openId == "logical" && low.pinPhysicalId == "uw", "ultrawide uses logical pinned physical")
+    val high = p.select(4f)!!
+    check(!high.seamless && high.moduleId == "tele" && high.pinPhysicalId == "tele", "tele uses pinned physical")
+    near(p.select(4f)!!.crop, 4f / 3f, 0.01f, "pinned tele crop")
+}
+
+private fun testMissingAndDegenerateTopology() {
+    val empty = LensPolicy(emptyList())
+    check(empty.main == null && empty.select(1f) == null, "no cameras yields no route")
+
+    val front = CameraDescriptor(id = "front", facing = 0, power = 0.5f, jpegPixels = 10_000_000L)
+    val noRear = LensPolicy(listOf(front))
+    check(noRear.main == null, "front-only device has no rear route")
+
+    val only = LensPolicy(listOf(core("solo", 0.6f, af = true)))
+    check(only.minimumZoom == 1f && only.transitionZooms().isEmpty(), "single camera uses digital zoom only")
+    check(only.select(3f)!!.moduleId == "solo" && abs(only.select(3f)!!.crop - 3f) < .001f, "single camera digital fallback")
+
+    val noPower = LensPolicy(listOf(core("a", Float.NaN), core("b", Float.NaN)))
+    check(noPower.hasOptics.not() && noPower.minimumZoom == 1f, "missing focal calibration degrades to main-only")
+    check(noPower.select(2f)!!.crop == 2f, "digital zoom stays main-relative without focal calibration")
+    check(noPower.equivalentFocal(2f).isNaN(), "equivalent focal is unavailable without optics")
+    check(noPower.macroCandidates().isEmpty(), "no macro candidates without focus metadata")
+
+    // Zero/negative and non-finite values must not produce invalid selection.
+    val weird = LensPolicy(listOf(core("m", 0.6f, af = true), core("u", 0f), core("t", Float.POSITIVE_INFINITY)))
+    check(weird.select(0.5f) != null, "degenerate modules do not crash selection")
+    check(weird.select(Float.NaN)!!.requestedZoom == 1f, "NaN zoom coerced to 1x")
+}
+
+private fun testMacroController() {
+    val mainFocus = 10f
+    val macro = dev.a55.lens.MacroModule("macro", minFocusDiopters = 25f, nativeRatio = 1f, hasAf = true)
+    val ultrawide = dev.a55.lens.MacroModule("uw", minFocusDiopters = 15f, nativeRatio = 0.5f, hasAf = false)
+    val controller = MacroController(listOf(macro, ultrawide), mainFocus)
+
+    // Far focus never triggers.
+    check(!controller.update(0, 1f, 1f, FocusPhase.FOCUSED).changed, "far focus no macro")
+    check(!controller.update(1000, 1f, 1f, FocusPhase.FOCUSED).changed, "far focus no macro")
+    check(controller.activeModuleId == null, "remains main")
+
+    // Close focus must persist for the dwell, with hysteresis threshold.
+    var d = controller.update(2000, 1f, 8f, FocusPhase.FOCUSED)
+    check(!d.changed && controller.activeModuleId == null, "close focus starts dwell")
+    d = controller.update(2300, 1f, 8f, FocusPhase.FOCUSED)
+    check(!d.changed, "still in dwell")
+    d = controller.update(2450, 1f, 8f, FocusPhase.FOCUSED)
+    check(d.changed && d.moduleId == "macro" && controller.activeModuleId == "macro", "enter macro after dwell")
+
+    // Still close: stay active.
+    d = controller.update(3000, 1f, 6f, FocusPhase.FOCUSED)
+    check(!d.changed && controller.activeModuleId == "macro", "stays active above release threshold")
+    d = controller.update(3500, 1f, 5.0f, FocusPhase.FOCUSED)
+    check(!d.changed, "release starts dwell")
+    d = controller.update(3700, 1f, 5.0f, FocusPhase.FOCUSED)
+    check(!d.changed && controller.activeModuleId == "macro", "release hysteresis delay")
+    d = controller.update(4200, 1f, 5.0f, FocusPhase.FOCUSED)
+    check(d.changed && d.moduleId == null && controller.activeModuleId == null, "exit after dwell")
+
+    // Cooldown prevents immediate re-entry.
+    d = controller.update(4300, 1f, 9f, FocusPhase.FOCUSED)
+    check(!d.changed, "cooldown")
+    d = controller.update(5800, 1f, 9f, FocusPhase.FOCUSED)
+    check(!d.changed, "cooldown still active")
+    d = controller.update(6000, 1f, 9f, FocusPhase.FOCUSED)
+    d = controller.update(6500, 1f, 9f, FocusPhase.FOCUSED)
+    check(d.changed && d.moduleId == "macro", "re-enters after cooldown")
+
+    // Zooming away exits immediately and suppresses re-entry.
+    d = controller.onZoom(7000, 5f)
+    check(d.changed && d.moduleId == null, "zoom leaves macro range")
+    val far = controller.update(9000, 5f, 9f, FocusPhase.FOCUSED)
+    check(!far.changed, "no macro when zoomed far")
+
+    // No candidates means no automatic switching even with close focus.
+    val none = MacroController(emptyList(), mainFocus)
+    check(!none.hasCandidates, "no candidates")
+    check(!none.update(0, 1f, 10f, FocusPhase.FOCUSED).changed, "no switch without close-focus module")
+
+    // Phase failure, unknown focus and release distance semantics.
+    val c2 = MacroController(listOf(macro), mainFocus, enterDwellMs = 100, exitDwellMs = 100)
+    check(!c2.update(0, 1f, 8f, FocusPhase.FAILED).changed, "AF failure does not enter")
+    check(!c2.update(100, 1f, null, FocusPhase.FOCUSED).changed, "unknown focus does not enter")
+    check(!c2.update(200, 1f, 8f, FocusPhase.INACTIVE).changed, "inactive AF does not enter")
+    val entered = c2.update(300, 1f, 8f, FocusPhase.SCANNING)
+    check(!entered.changed, "enter dwell start")
+    check(c2.update(400, 1f, 8f, FocusPhase.SCANNING).changed, "enters while scanning at close distance")
+    check(c2.update(500, 1f, 2f, FocusPhase.FOCUSED).changed.not(), "starts release")
+    check(c2.update(600, 1f, 2f, FocusPhase.FOCUSED).changed, "exits after release dwell")
+
+    // Candidate fallback: the second candidate is used if the best fails.
+    val better = dev.a55.lens.MacroModule("macro", 30f, 1f, true)
+    val fallback = dev.a55.lens.MacroModule("uw", 18f, 0.5f, false)
+    val c3 = MacroController(listOf(better, fallback), mainFocus, enterDwellMs = 0, exitDwellMs = 0)
+    check(c3.update(0, 1f, 9f, FocusPhase.FOCUSED).moduleId == "macro", "best close focus chosen")
+    val switched = c3.markUnavailable(100, 1f, "macro", setOf("macro"))
+    check(switched.changed && switched.moduleId == "uw", "fallback to next close-focus module")
+    val gone = c3.markUnavailable(200, 1f, "uw", setOf("macro", "uw"))
+    check(gone.changed && gone.moduleId == null, "no candidate exits to main")
+}
+
+private fun testMacroFramingPreserved() {
+    val main = core("main", 0.6f, 12_000_000L, af = true, minFocus = 10f)
+    val ultra = core("ultra", 0.3f, 8_000_000L, minFocus = 20f)
+    val p = LensPolicy(listOf(main, ultra))
+    check(p.macroCandidates().map { it.id } == listOf("ultra"), "ultra with better close focus is candidate")
+    val selected = p.select(1f, macroModuleId = "ultra")!!
+    check(selected.moduleId == "ultra" && selected.label == "Macro", "macro override route")
+    near(selected.crop, 2f, 0.001f, "macro crop preserves main-relative framing")
+    check(p.select(1f, macroModuleId = "main")!!.moduleId == "main", "main override is ignored")
+    check(p.select(1f, macroModuleId = "ultra", unavailable = setOf("ultra"))!!.moduleId == "main", "unavailable macro falls back to main")
+}
+
+fun main() {
+    testDirectZoomAndFraming()
+    testTeleRoutingAndHysteresis()
+    testMultipleTeleAndDedupe()
+    testLogicalSeamless()
+    testLogicalWithoutWideRange()
+    testMissingAndDegenerateTopology()
+    testMacroController()
+    testMacroFramingPreserved()
+    println("PASS camera lens policy host tests ($checks assertions)")
+}
