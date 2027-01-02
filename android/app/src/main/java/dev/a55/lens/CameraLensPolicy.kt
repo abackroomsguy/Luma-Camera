@@ -26,9 +26,35 @@ import kotlin.math.min
 internal const val POLICY_MAX_ZOOM = 100f
 internal const val POLICY_BACK_FACING = 1
 internal const val POLICY_MIN_MACRO_DIOPTERS = 2.0f
+/** Target magnification applied by the software close-focus assist when no
+ * dedicated macro module is exposed to third-party apps. */
+internal const val SOFTWARE_MACRO_BOOST = 2.0f
+/** Keep at least this many effective pixels after software-macro cropping so a
+ * boosted frame never degrades into an upscaled thumbnail. */
+internal const val MIN_MACRO_EFFECTIVE_PIXELS = 2_000_000L
 private const val EPS = 1e-4f
 private const val TOL = 1e-3f
 
+/**
+ * Clamp the requested software-macro magnification so the cropped frame keeps a
+ * usable resolution. Devices whose main sensor is already small get little or no
+ * boost instead of an upscaled preview, which keeps behaviour runtime-derived
+ * rather than model-specific.
+ */
+internal fun softwareMacroMagnification(
+    jpegPixels: Long,
+    currentCrop: Float,
+    desiredBoost: Float = SOFTWARE_MACRO_BOOST,
+): Float {
+    if (!desiredBoost.isFinite() || desiredBoost <= 1f) return 1f
+    val base = if (currentCrop.isFinite() && currentCrop > EPS) currentCrop else 1f
+    val headroom = if (jpegPixels > MIN_MACRO_EFFECTIVE_PIXELS) {
+        kotlin.math.sqrt(jpegPixels.toDouble() / MIN_MACRO_EFFECTIVE_PIXELS).toFloat()
+    } else {
+        1f
+    }
+    return min(desiredBoost, max(1f, headroom / base))
+}
 internal enum class LensRole(val label: String) {
     MAIN("Main"),
     ULTRAWIDE("Ultrawide"),
@@ -109,6 +135,9 @@ internal data class MacroDecision(
     val moduleId: String?,
     val changed: Boolean,
     val reason: String,
+    /** True when this decision concerns the software close-focus assist rather
+     * than a hardware module switch. */
+    val software: Boolean = false,
 )
 
 internal class LensPolicy(input: List<CameraDescriptor>) {
@@ -376,6 +405,14 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
     fun mainMinFocusDiopters(): Float = main?.minFocusDiopters ?: 0f
 
     /**
+     * True when no dedicated close-focus camera is exposed but the main camera
+     * autofocuses, which makes a software close-focus assist (near-limit AF
+     * tracking plus bounded magnification) possible. Hardware candidates always
+     * take priority; this only describes devices where switching lenses cannot
+     * deliver macro framing at all.
+     */
+    fun supportsSoftwareMacro(): Boolean = main?.hasAf == true && macroCandidates().isEmpty()
+    /**
      * Select the camera module and framing for an application zoom. [settled]
      * is false during an active pinch/drag and enables the optical handoff
      * hysteresis band. [macroModuleId] overrides the optical route while the
@@ -501,7 +538,13 @@ internal class LensPolicy(input: List<CameraDescriptor>) {
         appendLine("Policy modules: ${modules.joinToString { "${it.id}:${it.role.name}@${fmtRatio(it.nativeRatio)}${if (it.hasAf) " AF" else ""} focus=${fmtRatio(it.minFocusDiopters)}dpt" }.ifEmpty { "none" }}")
         appendLine("Main ${m?.id ?: "none"} · zoom ${fmtRatio(minimumZoom)}–${POLICY_MAX_ZOOM.toInt()}× · optical transitions ${transitionZooms()} · seamless ${if (seamlessParent != null) "${seamlessParent.id} ${fmtRatio(seamlessMinZoom ?: 0f)}–${fmtRatio(seamlessMaxZoom ?: 0f)}×" else "unavailable"}")
         val macro = macroCandidates()
-        appendLine("Automatic macro: ${if (macro.isEmpty()) "no better close-focus module" else macro.joinToString { "${it.id} (${fmtRatio(it.minFocusDiopters)} dpt, ${fmtRatio(it.nativeRatio)}×)" }}")
+        val macroText = if (macro.isNotEmpty())
+            macro.joinToString { "${it.id} (${fmtRatio(it.minFocusDiopters)} dpt, ${fmtRatio(it.nativeRatio)}×)" }
+        else if (supportsSoftwareMacro())
+            "no better close-focus module · main-camera close-focus assist available"
+        else
+            "no better close-focus module"
+        appendLine("Automatic macro: $macroText")
     }
 
     private fun fmtRatio(v: Float): String =
@@ -522,9 +565,18 @@ internal class MacroController(
     private val cooldownMs: Long = 1500L,
     private val zoomMin: Float = 0.78f,
     private val zoomMax: Float = 2.25f,
+    /** Allows the software close-focus fallback when no hardware candidate exists. */
+    private val softwareCapable: Boolean = false,
 ) {
     var activeModuleId: String? = null
         private set
+
+    /** True while the software close-focus assist is engaged on the main camera. */
+    var softwareEngaged: Boolean = false
+        private set
+
+    /** Hardware candidates exist for lens switching; otherwise the fallback may apply. */
+    val supportsSoftwareFallback: Boolean get() = softwareCapable && candidates.isEmpty()
 
     private var enterSince = 0L
     private var exitSince = 0L
@@ -593,6 +645,11 @@ internal class MacroController(
             return MacroDecision(active, false, lastReason)
         }
 
+        // Devices without a dedicated macro camera use the software assist instead
+        // of waiting forever for a module that does not exist. This must run before
+        // the exit-dwell reset below so release timing accumulates across frames.
+        if (supportsSoftwareFallback) return updateSoftware(nowMs, zoom, focusDiopters, phase)
+
         exitSince = 0L
         val inRange = zoom >= zoomMin && zoom <= zoomMax
         val focus = focusDiopters
@@ -620,6 +677,10 @@ internal class MacroController(
 
     fun onZoom(nowMs: Long, zoom: Float, unavailable: Set<String> = emptySet()): MacroDecision {
         val active = activeModuleId ?: run {
+            if (softwareEngaged && (zoom < zoomMin * 0.85f || zoom > zoomMax * 1.15f)) {
+                releaseSoftware(nowMs, "Zoom left macro range")
+                return MacroDecision(null, true, lastReason, software = true)
+            }
             if (zoom < zoomMin * 0.90f || zoom > zoomMax * 1.10f) enterSince = 0L
             return MacroDecision(null, false, lastReason)
         }
@@ -659,9 +720,70 @@ internal class MacroController(
 
     fun reset(nowMs: Long = 0L) {
         activeModuleId = null
+        softwareEngaged = false
         enterSince = 0L
         exitSince = 0L
         cooldownUntil = nowMs
         lastReason = ""
+    }
+
+    /**
+     * Software close-focus assist: shares the entry evidence, dwell timers and
+     * release hysteresis with the hardware path but keeps operating on whichever
+     * module is already bound. The engine applies bounded magnification while it
+     * is engaged; nothing here assumes a particular camera ID or model.
+     */
+    private fun updateSoftware(
+        nowMs: Long,
+        zoom: Float,
+        focusDiopters: Float?,
+        phase: FocusPhase,
+    ): MacroDecision {
+        if (softwareEngaged) {
+            val outOfRange = zoom < zoomMin * 0.90f || zoom > zoomMax * 1.10f
+            if (outOfRange) {
+                releaseSoftware(nowMs, "Zoom left macro range")
+                return MacroDecision(null, true, lastReason, software = true)
+            }
+            val focus = focusDiopters
+            val finiteFocus = focus != null && focus.isFinite() && focus > 0f
+            val tooFar = finiteFocus && focus!! <= releaseThreshold()
+            val lost = phase == FocusPhase.FAILED
+            if (!tooFar && !lost) {
+                exitSince = 0L
+                return MacroDecision(null, false, lastReason)
+            }
+            if (exitSince == 0L) exitSince = nowMs
+            if (nowMs - exitSince >= exitDwellMs) {
+                releaseSoftware(nowMs, "Close-focus subject left")
+                return MacroDecision(null, true, lastReason, software = true)
+            }
+            return MacroDecision(null, false, lastReason)
+        }
+
+        val inRange = zoom >= zoomMin && zoom <= zoomMax
+        val focus = focusDiopters
+        val near = focus != null && focus.isFinite() && focus > 0f && focus >= threshold() &&
+            (phase == FocusPhase.FOCUSED || phase == FocusPhase.SCANNING || phase == FocusPhase.FAILED)
+        if (!inRange || !near || nowMs < cooldownUntil) {
+            enterSince = 0L
+            return MacroDecision(null, false, "")
+        }
+        if (enterSince == 0L) enterSince = nowMs
+        if (nowMs - enterSince >= enterDwellMs) {
+            softwareEngaged = true
+            enterSince = 0L
+            exitSince = 0L
+            lastReason = "Close-focus subject"
+            return MacroDecision(null, true, lastReason, software = true)
+        }
+        return MacroDecision(null, false, "")
+    }
+
+    private fun releaseSoftware(nowMs: Long, reason: String) {
+        softwareEngaged = false
+        exitSince = 0L
+        cooldownUntil = nowMs + cooldownMs
+        lastReason = reason
     }
 }

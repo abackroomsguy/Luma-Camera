@@ -3,6 +3,8 @@ import dev.a55.lens.FocusPhase
 import dev.a55.lens.LensPolicy
 import dev.a55.lens.LensRole
 import dev.a55.lens.MacroController
+import dev.a55.lens.SOFTWARE_MACRO_BOOST
+import dev.a55.lens.softwareMacroMagnification
 import dev.a55.lens.POLICY_BACK_FACING
 import dev.a55.lens.POLICY_MAX_ZOOM
 import kotlin.math.abs
@@ -416,6 +418,87 @@ private fun testMacroFramingPreserved() {
     check(p.select(1f, macroModuleId = "ultra", unavailable = setOf("ultra"))!!.moduleId == "main", "unavailable macro falls back to main")
 }
 
+private fun testSoftwareMacroFallback() {
+    // A55-like topology: autofocus main with a calibrated near limit plus a
+    // fixed-focus ultrawide leaves no hardware macro candidate at all.
+    val p = directMainAndUltra()
+    check(p.macroCandidates().isEmpty(), "A55-like exposes no hardware macro candidates")
+    check(p.supportsSoftwareMacro(), "autofocus main enables the software assist")
+    val report = p.describe()
+    check(report.contains("close-focus assist"), "diagnostics advertise the fallback when available")
+
+    // Hardware candidates always take priority over the fallback.
+    val withHardware = LensPolicy(listOf(
+        core("m", 0.6f, af = true, minFocus = 10f),
+        core("macro-cam", 0.55f, 2_000_000L, af = true, minFocus = 25f),
+    ))
+    check(!withHardware.supportsSoftwareMacro(), "hardware candidates disable software eligibility")
+    val hardwareReport = withHardware.describe()
+    check(hardwareReport.contains("macro-cam"), "diagnostics list real candidates first")
+
+    // Fixed-focus devices provide no usable focus signal for either path.
+    val fixedOnly = LensPolicy(listOf(core("solo", 0.6f)))
+    check(!fixedOnly.supportsSoftwareMacro(), "no AF means no assist")
+
+    // Entry, hold and release use the same evidence thresholds as hardware mode.
+    val sw = MacroController(emptyList(), mainMinFocusDiopters = 10f,
+        enterDwellMs = 100, exitDwellMs = 100, cooldownMs = 200, softwareCapable = true)
+    check(sw.supportsSoftwareFallback && !sw.hasCandidates, "fallback advertised only without candidates")
+    check(!sw.update(0, 1f, 1f, FocusPhase.FOCUSED).changed, "far focus never engages assist")
+    var d = sw.update(1000, 1f, 8f, FocusPhase.SCANNING)
+    check(!d.changed && !sw.softwareEngaged, "close focus starts dwell")
+    d = sw.update(1100, 1f, 8f, FocusPhase.FOCUSED)
+    check(d.changed && d.software && d.moduleId == null && sw.softwareEngaged, "engages software assist after dwell")
+    d = sw.update(1500, 1f, 9f, FocusPhase.SCANNING)
+    check(!d.changed && sw.softwareEngaged, "stays engaged near the limit without churn")
+    check(!sw.update(2000, 1f, 4f, FocusPhase.FOCUSED).changed, "release starts dwell")
+    d = sw.update(2150, 1f, 4f, FocusPhase.SCANNING)
+    check(d.changed && d.software && !sw.softwareEngaged, "releases after sustained far evidence")
+
+    // Cooldown suppresses an immediate re-entry, then normal dwell resumes.
+    check(!sw.update(2200, 1f, 9f, FocusPhase.FOCUSED).changed, "cooldown blocks instant re-entry")
+    sw.update(2400, 1f, 9f, FocusPhase.SCANNING)
+    d = sw.update(2500, 1f, 9f, FocusPhase.FOCUSED)
+    check(d.changed && sw.softwareEngaged, "re-engages once cooldown expires")
+
+    // Leaving the macro zoom band disengages immediately through both entry points.
+    val viaZoom = sw.onZoom(3000, 5f)
+    check(viaZoom.changed && viaZoom.software && !sw.softwareEngaged, "onZoom releases outside macro range")
+    sw.update(4000, 1f, 9f, FocusPhase.SCANNING)
+    d = sw.update(4100, 1f, 9f, FocusPhase.FOCUSED)
+    check(d.changed && sw.softwareEngaged, "re-engage before zoom test")
+    d = sw.update(5000, 0.2f, 9f, FocusPhase.UNKNOWN)
+    check(d.changed && !sw.softwareEngaged, "update releases when zoom leaves range without metadata")
+
+    // A device WITH candidates must keep pure hardware semantics even if the flag is set.
+    val macroModule = dev.a55.lens.MacroModule("macro", minFocusDiopters = 25f, nativeRatio = 1f, hasAf = true)
+    val hwFirst = MacroController(listOf(macroModule), 10f, enterDwellMs = 100, exitDwellMs = 100, softwareCapable = true)
+    check(!hwFirst.supportsSoftwareFallback, "candidates suppress the fallback path entirely")
+    // Timestamps stay strictly positive here because the dwell tracker treats 0 as unset.
+    hwFirst.update(500, 1f, 8f, FocusPhase.SCANNING)
+    val enteredHardware = hwFirst.update(600, 1f, 8f, FocusPhase.FOCUSED)
+    check(enteredHardware.changed && !enteredHardware.software && enteredHardware.moduleId == "macro",
+        "hardware switching wins whenever a candidate exists")
+}
+
+private fun testSoftwareMacroMagnification() {
+    // Full boost fits within a 12.5 MP main sensor budget (~2.5x headroom).
+    near(softwareMacroMagnification(12_484_800L, 1f), SOFTWARE_MACRO_BOOST, 0.001f, "large sensor keeps requested boost")
+    // A mid-size sensor scales the boost proportionally to its headroom.
+    near(softwareMacroMagnification(4_000_000L, 1f), kotlin.math.sqrt(2.0).toFloat(), 0.01f, "mid sensor clamps to pixel budget")
+    // Framings already past the resolution budget floor at unity instead of upscaling.
+    near(softwareMacroMagnification(12_484_800L, 3f), 1f, EPS_TEST, "existing crop beyond budget floors to unity")
+    // Tiny sensors get no misleading enlargement.
+    near(softwareMacroMagnification(2_000_000L, 1f), 1f, 0.001f, "resolution floor blocks boost")
+    // Degenerate inputs degrade safely rather than producing invalid crops.
+    for (pixels in listOf(-5L, 0L, 999_999L)) {
+        val g = softwareMacroMagnification(pixels, Float.NaN)
+        check(g.isFinite() && g >= 1f && g <= SOFTWARE_MACRO_BOOST + EPS_TEST, "degenerate pixels yield safe gain ($pixels)")
+    }
+    near(softwareMacroMagnification(12_484_800L, -2f), SOFTWARE_MACRO_BOOST, 0.001f, "invalid base crop falls back to unity")
+    near(softwareMacroMagnification(Float.NaN.toDouble().toLong(), Float.POSITIVE_INFINITY), 1f, EPS_TEST, "non-finite inputs yield no boost")
+}
+private const val EPS_TEST = 0.01f
 fun main() {
     testDirectZoomAndFraming()
     testTeleRoutingAndHysteresis()
@@ -427,5 +510,7 @@ fun main() {
     testMacroController()
     testPrimaryIdAndMacroMetadata()
     testMacroFramingPreserved()
+    testSoftwareMacroFallback()
+    testSoftwareMacroMagnification()
     println("PASS camera lens policy host tests ($checks assertions)")
 }
