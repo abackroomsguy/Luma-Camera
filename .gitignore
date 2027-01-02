@@ -23,3 +23,9 @@ __pycache__/
 /calibration/out/*.cube
 /builds/.verify-*.apk
 /builds/a55-lens-*.apk
+
+# Built artifacts and local tooling
+builds/
+*.apk
+.venv/
+.tools/
