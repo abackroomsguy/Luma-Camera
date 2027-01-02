@@ -9,25 +9,22 @@ package dev.a55.lens
  *  - still capture never requests FLASH_MODE_TORCH or an automatic flash mode;
  *  - automated test launches cannot enable the torch at all;
  *  - severe thermal status, lifecycle stop, cancellation and exceptions force it off;
- *  - manual torch use is bounded by a continuous-on limit and a cooldown;
+ *  - manual torch stays on until the user turns it off (there is no cooldown or timer);
  *  - any denied or uncertain state resolves to off.
  *
  * It does not replace or bypass the camera HAL's own thermal/electrical limits.
  */
 internal enum class TorchDecision(val code: String, val message: String) {
-    ALLOWED("allowed", "Torch enabled for a bounded manual interval"),
+    ALLOWED("allowed", "Torch enabled"),
     DENIED_AUTOMATED_TEST("automated-test", "Torch disabled during automated tests"),
     DENIED_DISABLED("disabled", "Torch is disabled"),
     DENIED_NO_FLASH("no-flash", "This camera reports no flash unit"),
     DENIED_NOT_USER_INITIATED("not-user", "Torch requires an explicit user action"),
     DENIED_THERMAL("thermal", "Torch disabled at severe thermal status"),
-    DENIED_COOLDOWN("cooldown", "Torch cooldown is still active"),
 }
 
 internal class FlashSafetyInterlock(
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val maxContinuousOnMs: Long = 15_000L,
-    private val cooldownMs: Long = 10_000L,
 ) {
     // Fail closed: direct CameraEngine harnesses never receive an explicit
     // "not automated" signal, so their torch requests are denied by default.
@@ -36,7 +33,6 @@ internal class FlashSafetyInterlock(
     @Volatile private var thermal = 0
     @Volatile private var enabled = true
     private var onSince: Long? = null
-    private var lastOffAt = Long.MIN_VALUE / 4
     private val events = ArrayDeque<String>()
 
     val automatedTest: Boolean get() = automated
@@ -88,22 +84,9 @@ internal class FlashSafetyInterlock(
             return deny(TorchDecision.DENIED_THERMAL)
         }
         if (onSince != null) return TorchDecision.ALLOWED
-        val now = clockMs()
-        if (now - lastOffAt < cooldownMs) return deny(TorchDecision.DENIED_COOLDOWN)
-        onSince = now
-        record("torch on · bounded to ${maxContinuousOnMs / 1000}s")
+        onSince = clockMs()
+        record("torch on")
         return TorchDecision.ALLOWED
-    }
-
-    /** Returns true when the interlock forced the torch off. */
-    @Synchronized
-    fun tick(): Boolean {
-        val started = onSince ?: return false
-        if (clockMs() - started >= maxContinuousOnMs) {
-            forceOffLocked("continuous-on limit")
-            return true
-        }
-        return false
     }
 
     @Synchronized
@@ -139,7 +122,6 @@ internal class FlashSafetyInterlock(
     private fun forceOffLocked(reason: String) {
         if (onSince != null) {
             onSince = null
-            lastOffAt = clockMs()
             record("torch forced off · $reason")
         }
     }

@@ -3,7 +3,7 @@ package dev.a55.lens
 /** Host-only interlock regressions. Simulated time; no Android/camera APIs. */
 private class FlashFixture {
     var now = 0L
-    val interlock = FlashSafetyInterlock({ now }, maxContinuousOnMs = 1_000L, cooldownMs = 500L)
+    val interlock = FlashSafetyInterlock({ now })
 
     fun enableManual() {
         interlock.setAutomatedTest(false)
@@ -20,26 +20,24 @@ private fun rejectedRequestsRevokeExistingPermission() {
         val denied = f.interlock.request(true, userInitiated = noFlash, flashAvailable = !noFlash)
         check(denied == if (noFlash) TorchDecision.DENIED_NO_FLASH else TorchDecision.DENIED_NOT_USER_INITIATED)
         check(!f.interlock.isOn) { "Denied request retained a previous torch permit" }
-        check(f.interlock.request(true, true, true) == TorchDecision.DENIED_COOLDOWN)
-        f.now = 699L
-        check(f.interlock.request(true, true, true) == TorchDecision.DENIED_COOLDOWN)
-        f.now = 700L
-        check(f.interlock.request(true, true, true) == TorchDecision.ALLOWED)
+        check(f.interlock.request(true, true, true) == TorchDecision.ALLOWED) {
+            "A denied request must not impose a cooldown"
+        }
     }
 }
 
-private fun repeatedEnableCannotExtendContinuousLimit() {
+private fun manualTorchStaysOnUntilTurnedOff() {
     val f = FlashFixture()
     f.enableManual()
-    for (time in listOf(100L, 500L, 999L)) {
+    for (time in listOf(100L, 500L, 999L, 1_000_000L)) {
         f.now = time
         check(f.interlock.request(true, true, true) == TorchDecision.ALLOWED)
-        check(!f.interlock.tick())
+        check(f.interlock.isOn) { "Torch was disabled without a user or safety action" }
     }
-    f.now = 1_000L
-    check(f.interlock.tick()) { "Repeated enable requests extended the original timeout" }
+    check(f.interlock.request(false, true, true) == TorchDecision.ALLOWED)
     check(!f.interlock.isOn)
-    check(f.interlock.request(true, true, true) == TorchDecision.DENIED_COOLDOWN)
+    check(f.interlock.request(true, true, true) == TorchDecision.ALLOWED)
+    check(f.interlock.isOn)
 }
 
 private fun policyChangesNeverRestoreTorchAutomatically() {
@@ -60,32 +58,33 @@ private fun policyChangesNeverRestoreTorchAutomatically() {
             else -> f.interlock.setEnabled(true)
         }
         check(!f.interlock.isOn) { "Clearing a restriction restored torch without a new request" }
-        check(f.interlock.request(true, true, true) == TorchDecision.DENIED_COOLDOWN)
-        f.now = 600L
-        check(!f.interlock.isOn)
-        check(f.interlock.request(true, true, true) == TorchDecision.ALLOWED)
+        check(f.interlock.request(true, true, true) == TorchDecision.ALLOWED) {
+            "Clearing a restriction must allow an explicit new request immediately"
+        }
+        check(f.interlock.isOn)
+        f.interlock.forceOff("test teardown")
     }
 }
 
-private fun offAlwaysAllowedAndDoesNotProlongCooldown() {
+private fun offAndForceOffAreImmediateAndFailClosed() {
     val f = FlashFixture()
     check(f.interlock.request(false, false, false) == TorchDecision.ALLOWED)
     check(f.interlock.request(true, true, true) == TorchDecision.DENIED_AUTOMATED_TEST)
     f.enableManual()
     f.now = 100L
     f.interlock.forceOff("test cancellation")
-    f.now = 500L
-    check(f.interlock.request(false, false, false) == TorchDecision.ALLOWED)
+    check(f.interlock.request(true, true, true) == TorchDecision.ALLOWED) {
+        "A forced-off torch must be immediately re-enableable without a cooldown"
+    }
     f.interlock.forceOff("test teardown")
-    f.now = 600L
-    check(f.interlock.request(true, true, true) == TorchDecision.ALLOWED)
+    check(!f.interlock.isOn)
     check(!f.interlock.allowCaptureFlash)
 }
 
 fun main() {
     rejectedRequestsRevokeExistingPermission()
-    repeatedEnableCannotExtendContinuousLimit()
+    manualTorchStaysOnUntilTurnedOff()
     policyChangesNeverRestoreTorchAutomatically()
-    offAlwaysAllowedAndDoesNotProlongCooldown()
-    println("PASS flash interlock: denied requests revoke permits; repeated enable cannot extend timeout; policy changes/cooldown; unconditional off")
+    offAndForceOffAreImmediateAndFailClosed()
+    println("PASS flash interlock: denied requests revoke permits; manual torch has no cooldown or timer; policy changes fail closed; unconditional off")
 }

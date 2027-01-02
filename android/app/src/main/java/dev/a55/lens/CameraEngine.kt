@@ -115,20 +115,6 @@ class CameraEngine(
     private var ev = 0
     private var torch = false
     private val flashSafety = FlashSafetyInterlock()
-    private val torchTick: Runnable = object : Runnable {
-        override fun run() {
-            if (released || !running) {
-                disableTorch("camera inactive")
-                return
-            }
-            if (flashSafety.tick()) {
-                disableTorch("continuous-on limit")
-                status("Torch off · safety limit")
-            } else if (torch) {
-                camera.postDelayed(this, 1_000L)
-            }
-        }
-    }
     private var iso: Int? = null
     private var time: Long? = null
     private var wb = R.CONTROL_AWB_MODE_AUTO
@@ -472,7 +458,6 @@ class CameraEngine(
     private fun disableTorch(reason: String) {
         val wasOn = torch || flashSafety.isOn
         torch = false
-        camera.removeCallbacks(torchTick)
         flashSafety.forceOff(reason)
         if (wasOn) repeatPreview()
     }
@@ -598,10 +583,6 @@ class CameraEngine(
         if (on && !torch) {
             status(decision.message)
         }
-        if (torch) {
-            camera.removeCallbacks(torchTick)
-            camera.postDelayed(torchTick, 1_000L)
-        } else camera.removeCallbacks(torchTick)
         repeatPreview()
         val applied = torch
         result?.let { callback -> ui.post { callback(applied, decision) } }
@@ -818,7 +799,6 @@ class CameraEngine(
         val flush = !lensSwitch || torch || series!=null || clip!=null
         generation++
         torch = false
-        camera.removeCallbacks(torchTick)
         flashSafety.forceOff("camera closed")
         series?.let { b ->
             reject(b.onRejected,CaptureRejectionReason.INTERRUPTED,"Capture interrupted · completed originals are saved")

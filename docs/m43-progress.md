@@ -70,4 +70,5 @@ output must not be presented as a G7 calibration.
 - Monochrome and Cinelike styles are look emulations, not camera-mode
   emulation; video recording does not apply M43 in the encoder path.
 - No physical flash/torch test has been performed. The flash/torch safety
-  interlock remains fail-closed and automated-test-locked by default.
+  interlock remains fail-closed and automated-test-locked by default; manual
+  torch stays on until the user turns it off, with no cooldown or timer.

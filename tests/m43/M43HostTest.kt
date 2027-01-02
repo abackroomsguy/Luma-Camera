@@ -116,34 +116,37 @@ private fun lutRoundTrip() {
 
 private fun flashSafety() {
     var now = 0L
-    val interlock = FlashSafetyInterlock(clockMs = { now }, maxContinuousOnMs = 1_000, cooldownMs = 500)
+    val interlock = FlashSafetyInterlock(clockMs = { now })
     must(interlock.request(true, userInitiated = true, flashAvailable = true) ==
         TorchDecision.DENIED_AUTOMATED_TEST, "default state must deny torch")
     interlock.setAutomatedTest(false)
     must(interlock.request(true, userInitiated = true, flashAvailable = true) == TorchDecision.ALLOWED,
         "manual torch should be allowed after explicit normal launch")
     must(interlock.isOn, "torch state not on")
-    now = 1_000
-    must(interlock.tick(), "continuous-on limit did not fire")
-    must(!interlock.isOn, "torch not forced off at limit")
-    must(interlock.request(true, true, true) == TorchDecision.DENIED_COOLDOWN, "cooldown not enforced")
-    now = 1_500
-    must(interlock.request(true, true, true) == TorchDecision.ALLOWED, "torch should recover after cooldown")
+    now = 1_000_000
+    must(interlock.isOn, "manual torch must stay on until turned off")
+    must(interlock.request(true, true, true) == TorchDecision.ALLOWED, "torch should stay enabled")
 
     interlock.setAutomatedTest(true)
     must(!interlock.isOn, "automated test did not force torch off")
     must(interlock.request(true, true, true) == TorchDecision.DENIED_AUTOMATED_TEST,
         "automated test did not deny torch")
     interlock.setAutomatedTest(false)
+    must(interlock.request(true, true, true) == TorchDecision.ALLOWED,
+        "torch must re-enable immediately after clearing a restriction")
 
     now = 2_500
     must(interlock.request(true, userInitiated = false, flashAvailable = true) ==
         TorchDecision.DENIED_NOT_USER_INITIATED, "implicit torch not denied")
+    must(interlock.request(true, true, true) == TorchDecision.ALLOWED,
+        "denied request must not impose a cooldown")
     must(interlock.request(true, true, flashAvailable = false) == TorchDecision.DENIED_NO_FLASH,
         "missing flash not denied")
     interlock.setThermalStatus(FlashSafetyInterlock.THERMAL_SEVERE)
     must(interlock.request(true, true, true) == TorchDecision.DENIED_THERMAL, "thermal denial")
     interlock.setThermalStatus(0)
+    must(interlock.request(true, true, true) == TorchDecision.ALLOWED,
+        "torch must recover immediately after thermal clears")
     now = 3_000
     interlock.setEnabled(false)
     must(interlock.request(true, true, true) == TorchDecision.DENIED_DISABLED, "disabled denial")
