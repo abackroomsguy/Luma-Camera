@@ -147,8 +147,10 @@ class CameraEngine(
     private var clipSaved: ((Uri?) -> Unit)? = null
 
     internal fun setVideoOptions(value: VideoOptions?) = post {
-        if (videoOptions?.horizon != value?.horizon ||
-            videoOptions?.shutterDenominator != value?.shutterDenominator) resetShutter()
+        val previous = videoOptions
+        if (previous == value) return@post
+        if (previous?.horizon != value?.horizon ||
+            previous?.shutterDenominator != value?.shutterDenominator) resetShutter()
         videoOptions = value
         updateRenderer { it.videoOptions=value; it.resetEnhancement() }
         repeatPreview()
@@ -574,6 +576,7 @@ class CameraEngine(
 
     fun setExposure(steps:Int) = post { ev=steps; repeatPreview() }
     internal fun setTorch(on:Boolean, result:((Boolean,TorchDecision)->Unit)?=null) = post {
+        val previous = torch
         val decision = if (on && (!running || session == null || device == null ||
                 series != null || selected()?.let(::isActive) != true)) {
             disableTorch("camera unavailable for manual torch")
@@ -583,14 +586,21 @@ class CameraEngine(
         if (on && !torch) {
             status(decision.message)
         }
-        repeatPreview()
+        if (torch != previous) repeatPreview()
         val applied = torch
         result?.let { callback -> ui.post { callback(applied, decision) } }
     }
-    fun setManual(iso:Int?,exposureNs:Long?) = post { this.iso=iso; time=exposureNs; repeatPreview() }
-    fun setWhiteBalance(mode:Int) = post { wb=mode; repeatPreview() }
+    fun setManual(iso:Int?,exposureNs:Long?) = post {
+        if (this.iso == iso && this.time == exposureNs) return@post
+        this.iso=iso; time=exposureNs; repeatPreview()
+    }
+    fun setWhiteBalance(mode:Int) = post {
+        if (wb == mode) return@post
+        wb=mode; repeatPreview()
+    }
     fun setFocusDistance(diopters:Float?) = post {
         if (diopters != null) clearMacro("Manual focus")
+        if (focusDpt == diopters && focusArea == null) return@post
         focusDpt=diopters; focusArea=null; repeatPreview()
     }
 
@@ -792,7 +802,10 @@ class CameraEngine(
         runCatching { oldYuv?.close() }.onFailure { Log.w("A55Camera", "YUV reader close failed", it) }
         runCatching { oldRawReader?.close() }.onFailure { Log.w("A55Camera", "RAW reader close failed", it) }
         firstFramePending.set(false)
-        updateRenderer { it.disconnect() }
+        // Keep the GL input texture/SurfaceTexture across lens switches: the
+        // preview surface is reusable by the next Camera2 session and leaving
+        // it intact preserves the last displayed frame until the new lens
+        // delivers its first buffer.
         surface=null
     }
     private fun closeCamera(lensSwitch:Boolean=false) {

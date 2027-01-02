@@ -403,12 +403,21 @@ internal class LensRenderer(target: SurfaceTexture, private val handler: Handler
 
     fun connect(size:Size, sensorOrientation:Int, realtimeTimestamps:Boolean):Surface {
         realtime = realtimeTimestamps
-        disconnect()
         previousMean = lastMean
         gains = floatArrayOf(1f,1f,1f)
         lastMean = null
         frames = 0; fps = 0f; lastSourceTimestamp = 0L; startedWindow = 0L
         cameraSize = size; orientation = sensorOrientation
+        val existing = stream
+        val existingSurface = srcSurface
+        if (existing != null && existingSurface != null && existingSurface.isValid) {
+            existing.setDefaultBufferSize(size.width,size.height)
+            existing.setOnFrameAvailableListener({ if (stream === it) frame(it) }, handler)
+            navigation = null
+            resetEnhancement()
+            return existingSurface
+        }
+        disconnect()
         val names = IntArray(1)
         glGenTextures(1,names,0); tex = names[0]
         glBindTexture(GL_TEXTURE_EXTERNAL_OES,tex)

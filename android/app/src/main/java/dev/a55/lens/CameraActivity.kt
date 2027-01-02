@@ -26,7 +26,6 @@ class CameraActivity : Activity() {
     private lateinit var finder: FrameLayout
     private lateinit var marks: FinderOverlay
     private lateinit var liveImage: ImageView
-    private lateinit var stillOverlay: ImageView
     private lateinit var nav: ImageView
     private lateinit var navBox: FrameLayout
     private lateinit var navReticle: View
@@ -393,7 +392,6 @@ class CameraActivity : Activity() {
         root.addView(finder)
         texture=TextureView(this);finder.addView(texture)
         liveImage=imageLayer();finder.addView(liveImage)
-        stillOverlay=imageLayer().apply { setBackgroundColor(0x34000000) };finder.addView(stillOverlay)
         marks=FinderOverlay(this).apply { contentDescription="Camera viewfinder" };finder.addView(marks)
         navBox=FrameLayout(this).apply { background=shape(0x99000000.toInt(),4,0x88ffffff.toInt());setPadding(dp(2),dp(2),dp(2),dp(2));visibility=View.GONE }
         nav=ImageView(this).apply { scaleType=ImageView.ScaleType.FIT_CENTER }
@@ -741,14 +739,6 @@ class CameraActivity : Activity() {
         zoomSettled=settle
         if(!zoomRequestPending) { zoomRequestPending=true;root.postOnAnimation(submitZoom) }
     }
-    private val fade=Runnable {
-        texture.setRenderEffect(null)
-        texture.animate().cancel()
-        texture.animate().scaleX(1f).scaleY(1f).setDuration(95).start()
-        stillOverlay.animate().alpha(0f).setDuration(85).withEndAction {
-            stillOverlay.visibility=View.GONE
-        }.start()
-    }
     private fun trackWheel(down:Boolean) {
         touchingZoom=down
         if (down) toggleWheel(true) else {
@@ -780,14 +770,6 @@ class CameraActivity : Activity() {
         if (s == "Switching lenses") {
             desktop.stopLive()
             liveImage.visibility = View.GONE; liveTag.visibility = View.GONE
-            stillOverlay.animate().cancel()
-            texture.animate().cancel()
-            texture.setRenderEffect(RenderEffect.createBlurEffect(dp(4).toFloat(),dp(4).toFloat(),Shader.TileMode.CLAMP))
-            val scale=if(zoom>=2f) 1.07f else 1.035f
-            texture.animate().scaleX(scale).scaleY(scale).setDuration(520).start()
-            stillOverlay.alpha = 1f
-            stillOverlay.visibility = View.VISIBLE
-            ui.removeCallbacks(fade);ui.postDelayed(fade,1200)
             ready=false
             return
         }
@@ -798,7 +780,6 @@ class CameraActivity : Activity() {
             displayedPhysicalId=physical
             showLensFeedback=false
             lensStatus=s;ready=true
-            if(stillOverlay.visibility==View.VISIBLE){ui.removeCallbacks(fade);fade.run()}
             if(!engine.hasFlash()){torch=false;torchKey.active=false;engine.setTorch(false)}
             refreshZoom()
         }else tell(s)
@@ -1000,12 +981,6 @@ class CameraActivity : Activity() {
     }
     override fun onSaveInstanceState(out:Bundle){super.onSaveInstanceState(out);out.putFloat("zoom",zoom);out.putString("mode",mode)}
     override fun onPause(){
-        ui.removeCallbacks(fade)
-        texture.animate().cancel()
-        texture.setRenderEffect(null)
-        texture.scaleX=1f
-        texture.scaleY=1f
-        stillOverlay.visibility=View.GONE
         pinch.reset()
         touchingZoom=false
         showWheel=false
