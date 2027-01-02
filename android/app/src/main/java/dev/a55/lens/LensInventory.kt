@@ -9,8 +9,6 @@ import android.util.Size
 import kotlin.math.abs
 import kotlin.math.hypot
 
-private const val SOFTWARE_MAGNIFICATION_EPS = 1e-4f
-
 internal class Lens(val id: String, val c: C) {
     val zoomRange = c.get(C.CONTROL_ZOOM_RATIO_RANGE)
     val caps = c.get(C.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
@@ -215,27 +213,9 @@ internal class LensInventory(private val manager: CameraManager) {
     fun failureKey(route: LensRoute): String =
         if (route.selection.seamless) route.selection.openId else route.selection.moduleId
 
-    /**
-     * Apply software-macro magnification to a selection without altering optical
-     * routing. Seamless selections grow their HAL zoom toward the advertised cap;
-     * anything the cap refuses folds back into crop so total framing stays honest.
-     */
-    private fun magnify(selection: PolicySelection, gain: Float): PolicySelection {
-        if (!gain.isFinite() || gain <= 1f + SOFTWARE_MAGNIFICATION_EPS) return selection
-        val hal = selection.halZoom
-        var effective = gain
-        var outHal = hal
-        if (hal != null && hal > 0f) {
-            val ceiling = policy.seamlessMaxZoom ?: Float.POSITIVE_INFINITY
-            val floor = policy.seamlessMinZoom ?: 0f
-            val target = (hal * gain).coerceIn(floor, ceiling)
-            outHal = target
-            val delivered = if (target / hal > SOFTWARE_MAGNIFICATION_EPS) target / hal else gain
-            effective = gain / delivered.coerceAtLeast(SOFTWARE_MAGNIFICATION_EPS)
-        }
-        val scale = effective.coerceAtLeast(1f)
-        return selection.copy(halZoom = outHal, crop = selection.crop * scale, previewCrop = selection.previewCrop * scale)
-    }
+    /** Delegate to pure-Kotlin [magnify] with policy limits for seamless range. */
+    private fun magnify(selection: PolicySelection, gain: Float): PolicySelection =
+        magnify(selection, gain, halFloor = policy.seamlessMinZoom, halCeiling = policy.seamlessMaxZoom)
 
     private fun extensions(id: String): String = runCatching {
         val c = manager.getCameraExtensionCharacteristics(id)

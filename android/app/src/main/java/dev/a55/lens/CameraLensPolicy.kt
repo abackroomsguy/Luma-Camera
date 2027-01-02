@@ -55,6 +55,34 @@ internal fun softwareMacroMagnification(
     }
     return min(desiredBoost, max(1f, headroom / base))
 }
+
+/**
+ * Apply software-macro magnification to a [PolicySelection] without altering
+ * optical routing. Seamless selections grow their HAL zoom toward advertised cap;
+ * anything the cap refuses folds back into crop so total framing stays honest.
+ * Pure function for host testing — LensInventory wraps this with policy limits.
+ */
+internal fun magnify(
+    selection: PolicySelection,
+    gain: Float,
+    halFloor: Float? = null,
+    halCeiling: Float? = null,
+): PolicySelection {
+    if (!gain.isFinite() || gain <= 1f + EPS) return selection
+    val hal = selection.halZoom
+    var effective = gain
+    var outHal = hal
+    if (hal != null && hal > 0f) {
+        val ceiling = halCeiling ?: Float.POSITIVE_INFINITY
+        val floor = halFloor ?: 0f
+        val target = (hal * gain).coerceIn(floor, ceiling)
+        outHal = target
+        val delivered = if (target / hal > EPS) target / hal else gain
+        effective = gain / delivered.coerceAtLeast(EPS)
+    }
+    val scale = effective.coerceAtLeast(1f)
+    return selection.copy(halZoom = outHal, crop = selection.crop * scale, previewCrop = selection.previewCrop * scale)
+}
 internal enum class LensRole(val label: String) {
     MAIN("Main"),
     ULTRAWIDE("Ultrawide"),
