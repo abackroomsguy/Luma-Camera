@@ -68,6 +68,8 @@ class CameraEngine(
     @Volatile private var lens: Lens? = null
     @Volatile private var routeModuleId: String? = null
     @Volatile private var macroModuleId: String? = null
+    /** True while the software close-focus assist is engaged on the main camera. */
+    @Volatile private var softwareMacro = false
     @Volatile private var activeModuleId: String? = null
     @Volatile private var activePinnedId: String? = null
     @Volatile private var activeOpenId: String? = null
@@ -340,11 +342,27 @@ class CameraEngine(
     internal fun lensTransitionZooms() = inventory?.transitionZooms() ?: emptyList()
     internal fun lensLabel() = selected()?.selection?.label ?: ""
     internal fun logicalZoom() = inventory?.seamlessSupported == true
-    internal fun macroActive() = macroModuleId != null
+    internal fun macroActive() = macroModuleId != null || softwareMacro
     internal fun gpuName() = renderer?.gpu.orEmpty()
 
     private fun selection(zoom: Float = desiredZoom, settled: Boolean = desiredSettled): LensRoute? =
-        inventory?.select(zoom, settled, routeModuleId, macroModuleId, unavailableModules, unavailableOpen)
+        selectWithMacro(zoom, settled)
+
+    /**
+     * Resolve the current binding including any engaged software close-focus
+     * magnification. Optical routing always comes first; only framing scales
+     * afterwards, and only while the assist belongs to this main-camera route.
+     */
+    private fun selectWithMacro(zoom: Float, settled: Boolean): LensRoute? {
+        val db = inventory ?: return null
+        val base = db.select(zoom, settled, routeModuleId, macroModuleId, unavailableModules, unavailableOpen) ?: return null
+        if (!softwareMacro || macroModuleId != null) return base
+        if (base.selection.moduleId != db.main?.id) return base
+        val gain = softwareMacroMagnification(db.jpegPixelsOf(base.selection.moduleId), base.selection.crop)
+        if (gain <= 1f + 1e-4f) return base
+        return db.select(zoom, settled, routeModuleId, macroModuleId, unavailableModules, unavailableOpen,
+            softwareMagnification = gain) ?: base
+    }
 
     private fun selected(): LensRoute? = selection()
 
@@ -419,6 +437,7 @@ class CameraEngine(
                 unavailableModules = emptySet()
                 unavailableOpen = emptySet()
                 macroModuleId = null
+                softwareMacro = false
                 routeModuleId = null
                 boundRoute = null
                 macroController = inventory?.createMacroController()?.also { it.reset(SystemClock.uptimeMillis()) }
@@ -605,9 +624,13 @@ class CameraEngine(
     }
 
     private fun clearMacro(reason: String? = null) {
-        if (macroModuleId != null) {
+        if (macroModuleId != null || softwareMacro) {
             macroModuleId = null
+            softwareMacro = false
             routeModuleId = null
+            // An explicit override ends the automatic session entirely instead of
+            // letting frozen metadata keep a stale assist engaged.
+            macroController?.reset(SystemClock.uptimeMillis())
             if (reason != null) status(reason)
             reconcile()
         }
@@ -634,7 +657,7 @@ class CameraEngine(
                 routeModuleId = decision.moduleId
             }
         }
-        val wanted = db.select(desiredZoom, desiredSettled, routeModuleId, macroModuleId, unavailableModules, unavailableOpen)
+        val wanted = selectWithMacro(desiredZoom, desiredSettled)
         if (wanted==null) {
             closeCamera(); status("No compatible rear camera available"); return
         }
@@ -755,7 +778,6 @@ class CameraEngine(
      * per start until the user reopens the camera.
      */
     private fun routeFailed(route: LensRoute, reason: String, openFailure: Boolean = false) {
-        val db = inventory
         if (openFailure) unavailableOpen = unavailableOpen + route.selection.openId
         val key = if (route.selection.seamless) route.selection.openId else route.selection.moduleId
         unavailableModules = unavailableModules + key
@@ -770,7 +792,7 @@ class CameraEngine(
         }
         closeCamera()
         runCatching { finishVideo() }.onFailure { Log.w("A55Camera", "Video cleanup after camera failure failed", it) }
-        val fallback = db?.select(desiredZoom, true, routeModuleId, macroModuleId, unavailableModules, unavailableOpen)
+        val fallback = selectWithMacro(desiredZoom, true)
         if (fallback != null && running) {
             Log.w("A55Camera", "Camera route fallback: $reason")
             status("Switching lenses")
@@ -992,7 +1014,7 @@ class CameraEngine(
     private fun updateMacro(result: TotalCaptureResult) {
         val controller = macroController ?: return
         val db = inventory ?: return
-        if (!controller.hasCandidates || !desiredSettled) return
+        if ((!controller.hasCandidates && !controller.supportsSoftwareFallback) || !desiredSettled) return
         if (series != null || clip != null || announce || device == null || session == null) return
         if (focusLocked || focusDpt != null || focusArea != null) return
         val activeRoute = boundRoute ?: return
@@ -1015,8 +1037,13 @@ class CameraEngine(
         if (decision.changed) {
             macroModuleId = decision.moduleId
             routeModuleId = decision.moduleId
-            if (decision.moduleId != null) status("Macro camera · close focus")
-            else status("Macro camera released")
+            softwareMacro = controller.softwareEngaged
+            when {
+                decision.moduleId != null -> status("Macro camera · close focus")
+                decision.software && controller.softwareEngaged -> status("Auto macro · close-focus assist on")
+                decision.software -> status("Auto macro released")
+                else -> status("Macro camera released")
+            }
             camera.post { if (!released && running) reconcile() }
         }
     }
